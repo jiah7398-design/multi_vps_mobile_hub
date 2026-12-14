@@ -70,6 +70,12 @@ jobs:
               mkdir -p android/app/src/main/res
               cp -r "$SAVED_OVERLAY/res/." android/app/src/main/res/
             fi
+            # Provide legacy API 21-25 fallback for @mipmap/ic_launcher_round alongside adaptive v26 vector icons
+            for d in android/app/src/main/res/mipmap-*dpi; do
+              if [ -f "$d/ic_launcher.png" ] && [ ! -f "$d/ic_launcher_round.png" ]; then
+                cp "$d/ic_launcher.png" "$d/ic_launcher_round.png"
+              fi
+            done
             rm -rf "$TMP_STAGE" "$SAVED_OVERLAY"
           fi
 
@@ -147,6 +153,8 @@ jobs:
                   )
                   assert "buildTypes {" in src, "Expected 'buildTypes {' block in build.gradle.kts"
                   src = re.sub(r"^(\s*)buildTypes\s*\{", signing_block, src, count=1, flags=re.MULTILINE)
+                  src = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 35", src)
+                  src = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", src)
                   src = re.sub(
                       r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
                       'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
@@ -180,6 +188,8 @@ jobs:
                   )
                   assert "buildTypes {" in src, "Expected 'buildTypes {' block in build.gradle"
                   src = re.sub(r"^(\s*)buildTypes\s*\{", signing_block, src, count=1, flags=re.MULTILINE)
+                  src = re.sub(r"compileSdk\s*=?\s*flutter\.compileSdkVersion", "compileSdk = 35", src)
+                  src = re.sub(r"minSdk\s*=?\s*flutter\.minSdkVersion", "minSdk = 21", src)
                   src = re.sub(
                       r"signingConfig\s*=?\s*signingConfigs\.debug",
                       "signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug",
@@ -252,9 +262,13 @@ jobs:
           if [ $RC -ne 0 ]; then
             python3 - <<'PY'
           from pathlib import Path
-          lines = Path("/tmp/flutter_build.log").read_text(encoding="utf-8", errors="replace").splitlines()
-          err_lines = [l for l in lines if any(k in l for k in ("FAILURE", "ERROR", "Error:", "Exception", "What went wrong", "* ", "e: "))]
-          for l in (err_lines or lines[-35:])[:35]:
+          lines = [l.rstrip() for l in Path("/tmp/flutter_build.log").read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+          fail_idx = next((i for i, l in enumerate(lines) if "FAILURE:" in l), None)
+          if fail_idx is not None:
+              chunk = lines[max(0, fail_idx - 12):fail_idx + 28]
+          else:
+              chunk = lines[-35:]
+          for l in chunk[:35]:
               print(f"::error::{l.replace('%', '%25')}")
           PY
             exit $RC
