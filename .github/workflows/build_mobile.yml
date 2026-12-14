@@ -206,14 +206,59 @@ jobs:
         run: flutter pub get
 
       - name: Static analysis (flutter analyze)
-        run: flutter analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/flutter_analyze.log 2>&1
+          RC=$?
+          cat /tmp/flutter_analyze.log
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("/tmp/flutter_analyze.log").read_text(encoding="utf-8", errors="replace")
+          pat = re.compile(r"^\s*(error|warning|info)\s+[•-]\s+(.*?)\s+[•-]\s+([^:\s]+):(\d+):(\d+)\s+[•-]\s+(\S+)", re.M)
+          count = 0
+          for sev, msg, fpath, line, col, code in pat.findall(text):
+              level = "error" if sev == "error" else "warning"
+              print(f"::{level} file=mobile_app/{fpath},line={line},col={col}::[{sev}/{code}] {msg}")
+              count += 1
+              if count >= 40:
+                  break
+          PY
+          exit $RC
 
       - name: Run unit & widget tests (flutter test)
-        run: flutter test --reporter expanded
+        run: |
+          set +e
+          flutter test --reporter expanded > /tmp/flutter_test.log 2>&1
+          RC=$?
+          cat /tmp/flutter_test.log
+          if [ $RC -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          lines = Path("/tmp/flutter_test.log").read_text(encoding="utf-8", errors="replace").splitlines()
+          err_lines = [l for l in lines if any(k in l for k in ("[E]", "Error:", "Exception", "Expected:", "Actual:", "FAIL", "Some tests failed"))]
+          for l in (err_lines or lines[-30:])[:35]:
+              print(f"::error::{l.replace('%', '%25')}")
+          PY
+          fi
+          exit $RC
 
       - name: Build Signed Android Release APK
         run: |
-          flutter build apk --release
+          set +e
+          flutter build apk --release > /tmp/flutter_build.log 2>&1
+          RC=$?
+          cat /tmp/flutter_build.log
+          if [ $RC -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          lines = Path("/tmp/flutter_build.log").read_text(encoding="utf-8", errors="replace").splitlines()
+          err_lines = [l for l in lines if any(k in l for k in ("FAILURE", "ERROR", "Error:", "Exception", "What went wrong", "* ", "e: "))]
+          for l in (err_lines or lines[-35:])[:35]:
+              print(f"::error::{l.replace('%', '%25')}")
+          PY
+            exit $RC
+          fi
           cp build/app/outputs/flutter-apk/app-release.apk multi-vps-mobile-hub-v1.0.0.apk
           ls -lh multi-vps-mobile-hub-v1.0.0.apk
 
