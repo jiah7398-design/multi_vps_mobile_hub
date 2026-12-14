@@ -290,12 +290,15 @@ class TusFileClient {
       }
       uploadId = _extractUploadId(createRes);
       stagedOffline =
-          (createRes.headers['x-staged-offline'] ??
-                  createRes.headers['x-hub-staged'] ??
+          (_header(createRes.headers, 'x-staged-offline') ??
+                  _header(createRes.headers, 'x-hub-staged') ??
                   '')
               .toLowerCase() ==
           'true';
-      offset = _parseHeaderInt(createRes.headers['upload-offset'], fallback: 0);
+      offset = _parseHeaderInt(
+        _header(createRes.headers, 'upload-offset'),
+        fallback: 0,
+      );
     } else {
       // Resuming an existing upload: query authoritative Upload-Offset via HEAD.
       offset = await queryUploadOffset(nodeId: nodeId, uploadId: uploadId);
@@ -339,15 +342,15 @@ class TusFileClient {
         throw ControlPlaneHttpException(patchRes.statusCode, patchRes.body);
       }
 
-      if ((patchRes.headers['x-staged-offline'] ??
-                  patchRes.headers['x-hub-staged'] ??
+      if ((_header(patchRes.headers, 'x-staged-offline') ??
+                  _header(patchRes.headers, 'x-hub-staged') ??
                   '')
               .toLowerCase() ==
           'true') {
         stagedOffline = true;
       }
       offset = _parseHeaderInt(
-        patchRes.headers['upload-offset'],
+        _header(patchRes.headers, 'upload-offset'),
         fallback: end,
       );
 
@@ -378,7 +381,7 @@ class TusFileClient {
     if (headRes.statusCode < 200 || headRes.statusCode >= 300) {
       throw ControlPlaneHttpException(headRes.statusCode, headRes.body);
     }
-    return _parseHeaderInt(headRes.headers['upload-offset'], fallback: 0);
+    return _parseHeaderInt(_header(headRes.headers, 'upload-offset'), fallback: 0);
   }
 
   /// Downloads a file from `GET /v1/proxy/{node_id}/files/{filename}` using HTTP
@@ -418,7 +421,9 @@ class TusFileClient {
       if (res.statusCode == 206) {
         builder.add(res.bodyBytes);
         offset += res.bodyBytes.length;
-        totalSize ??= _parseTotalFromContentRange(res.headers['content-range']);
+        totalSize ??= _parseTotalFromContentRange(
+          _header(res.headers, 'content-range'),
+        );
         final int reportedTotal = totalSize ?? offset;
         onProgress?.call(offset, reportedTotal);
         if (res.bodyBytes.isEmpty) {
@@ -433,8 +438,22 @@ class TusFileClient {
     return builder.takeBytes();
   }
 
+  String? _header(Map<String, String> headers, String name) {
+    final String? direct = headers[name];
+    if (direct != null) {
+      return direct;
+    }
+    final String lower = name.toLowerCase();
+    for (final MapEntry<String, String> entry in headers.entries) {
+      if (entry.key.toLowerCase() == lower) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
   String _extractUploadId(http.Response res) {
-    final String location = (res.headers['location'] ?? '').trim();
+    final String location = (_header(res.headers, 'location') ?? '').trim();
     if (location.isNotEmpty) {
       final Uri uri = Uri.parse(location);
       if (uri.pathSegments.isNotEmpty) {

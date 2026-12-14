@@ -566,7 +566,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Switch to Tier 2 WebApp-SG-03: auto-selects Tab 2, NO Android nav bar, shows Human Takeover banner.
+        // Scroll capsule bar to reveal and tap Tier 2 WebApp-SG-03: auto-selects Tab 2, NO Android nav bar, shows Human Takeover banner.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey<String>('capsule_acc_web_sg_03')),
+          200,
+          scrollable: find.descendant(
+            of: find.byKey(const ValueKey<String>('account_capsule_list')),
+            matching: find.byType(Scrollable),
+          ),
+        );
         await tester.tap(
           find.byKey(const ValueKey<String>('capsule_acc_web_sg_03')),
         );

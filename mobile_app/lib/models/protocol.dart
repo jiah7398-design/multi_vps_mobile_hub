@@ -355,7 +355,7 @@ class MuxFrame {
       frameId: (json['frame_id'] ?? '').toString(),
       type: (json['type'] ?? '').toString(),
       accountId: (json['account_id'] ?? '').toString(),
-      nodeId: json['node_id'] == null ? null : json['node_id'].toString(),
+      nodeId: json['node_id']?.toString(),
       seq: _asInt(json['seq']),
       timestampMs: _asInt(json['timestamp_ms']),
       payload: parsedPayload,
