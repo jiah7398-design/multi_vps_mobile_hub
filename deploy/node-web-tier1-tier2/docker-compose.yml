@@ -1,0 +1,161 @@
+# ==============================================================================
+# Multi-VPS Mobile Hub — Tier 1 (Muse/Gemini) & Tier 2 (Universal Web) Node Stack
+# ==============================================================================
+# Security & Isolation Guarantees:
+#   - ZERO public inbound web/management ports (all UI/API binds to 127.0.0.1)
+#   - 1 Account <-> 1 VPS Native Public IP (NO Exit Node; native eth0 egress)
+#   - Persistent profile volume at /data/profiles/${ACCOUNT_ID} (chmod 700)
+#   - Mandatory shm_size: "2gb" for Chromium Selkies & Neko to prevent Aw-Snap crashes
+#
+# Usage examples:
+#   Default (2C4G Tier 1/2 with Selkies):  docker compose up -d --build
+#   With frp outbound tunnel:              docker compose --profile frp up -d --build
+#   Switch live engine to Neko v3:         docker compose --profile neko up -d
+#   1C2G on-demand Firefox takeover ONLY:  docker compose --profile lowmem-firefox up -d lowmem-firefox
+# ==============================================================================
+
+services:
+  node-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/node-web-tier1-tier2/Dockerfile.agent
+    image: multi-vps-hub/node-agent:latest
+    container_name: hub-node-agent
+    restart: unless-stopped
+    # Host network mode lets loopback-bound 127.0.0.1:8090 communicate directly with
+    # local Selkies/Neko/Firefox/CDP/frpc and Tailscale0 while exiting via native eth0 IP.
+    network_mode: host
+    command:
+      [
+        "uvicorn",
+        "backend.node_agent.app:app",
+        "--host",
+        "${LISTEN_HOST:-127.0.0.1}",
+        "--port",
+        "${LISTEN_PORT:-8090}",
+      ]
+    environment:
+      - NODE_ID=${NODE_ID:-vps-web-01}
+      - ACCOUNT_ID=${ACCOUNT_ID:-muse-us-01}
+      - ACCOUNT_ALIAS=${ACCOUNT_ALIAS:-Muse-US-01}
+      - PLATFORM_TYPE=${PLATFORM_TYPE:-muse}
+      - TIER=${TIER:-tier1_rpc}
+      - REGION=${REGION:-US}
+      - EGRESS_IP_MASKED=${EGRESS_IP_MASKED:-.xxx}
+      - LIVE_ENGINE=${LIVE_ENGINE:-selkies}
+      - PROFILE_DIR=/data/profiles/${ACCOUNT_ID:-muse-us-01}
+      - WORKSPACE_DIR=/data/workspace/${ACCOUNT_ID:-muse-us-01}
+      - CONTROL_PLANE_WS_URL=${CONTROL_PLANE_WS_URL:-ws://100.64.0.1:8080/v1/agent/stream}
+      - AGENT_TOKEN=${AGENT_TOKEN}
+      - ADVERTISE_HTTP_URL=${ADVERTISE_HTTP_URL:-http://100.64.0.11:8090}
+      - LISTEN_HOST=${LISTEN_HOST:-127.0.0.1}
+      - LISTEN_PORT=${LISTEN_PORT:-8090}
+      - HEALTHCHECKS_PING_URL=${HEALTHCHECKS_PING_URL:-}
+      - TIMEZONE_NAME=${TZ:-America/Los_Angeles}
+      - TZ=${TZ:-America/Los_Angeles}
+      - ACCENT_HEX=${ACCENT_HEX:-#4F46E5}
+      - CDP_ENDPOINT=${CDP_ENDPOINT:-http://127.0.0.1:9222}
+      - MUSE_MCP_URL=${MUSE_MCP_URL:-}
+      - GEMINI_FASTAPI_URL=${GEMINI_FASTAPI_URL:-}
+      - ENABLE_WATCHDOG_SCHEDULER=${ENABLE_WATCHDOG_SCHEDULER:-true}
+      - NODE_MOCK_UPSTREAM=${NODE_MOCK_UPSTREAM:-false}
+      - LIVE_IDLE_PAUSE_SEC=${LIVE_IDLE_PAUSE_SEC:-30}
+    volumes:
+      - /data/profiles/${ACCOUNT_ID:-muse-us-01}:/data/profiles/${ACCOUNT_ID:-muse-us-01}
+      - /data/workspace/${ACCOUNT_ID:-muse-us-01}:/data/workspace/${ACCOUNT_ID:-muse-us-01}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # --- Primary Tier 2 Live Browser (2C4G recommended): Selkies Chromium ---
+  chromium-selkies:
+    image: lscr.io/linuxserver/chromium:latest
+    container_name: hub-chromium-selkies
+    restart: unless-stopped
+    shm_size: "2gb"
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/Los_Angeles}
+      - LC_ALL=${LANG_LOCALE:-en_US.UTF-8}
+      - CHROME_CLI=${CHROME_CLI:-https://muse.ai --remote-debugging-port=9222}
+    volumes:
+      - /data/profiles/${ACCOUNT_ID:-muse-us-01}:/config
+      - /data/workspace/${ACCOUNT_ID:-muse-us-01}:/workspace
+    ports:
+      # Bound STRICTLY to host loopback 127.0.0.1 (zero public exposure)
+      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:9222:9222"
+
+  # --- Optional Profile: m1k1o/neko v3 (Ultra-low-latency WebRTC, Apache-2.0) ---
+  neko:
+    image: ghcr.io/m1k1o/neko/chromium:latest
+    container_name: hub-neko-chromium
+    profiles: ["neko"]
+    restart: unless-stopped
+    shm_size: "2gb"
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      - TZ=${TZ:-America/Los_Angeles}
+      - NEKO_DESKTOP_SCREEN=${NEKO_DESKTOP_SCREEN:-1280x720@24}
+      - NEKO_WEBRTC_EPR=${NEKO_WEBRTC_EPR:-56000-56020}
+      - NEKO_WEBRTC_NAT1TO1=${NEKO_WEBRTC_NAT1TO1:-127.0.0.1}
+      - NEKO_WEBRTC_ICELITE=true
+      - NEKO_MEMBER_MULTIUSER_USER_PASSWORD=${NEKO_USER_PASSWORD:-change-me-neko-user}
+      - NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD=${NEKO_ADMIN_PASSWORD:-change-me-neko-admin}
+    volumes:
+      - /data/profiles/${ACCOUNT_ID:-muse-us-01}/neko-chromium:/home/neko/.config/chromium
+      - /data/workspace/${ACCOUNT_ID:-muse-us-01}:/workspace
+    ports:
+      # Bound STRICTLY to 127.0.0.1 (or private Tailscale IP via NEKO_BIND_ADDR)
+      - "${NEKO_BIND_ADDR:-127.0.0.1}:8080:8080"
+      - "${NEKO_BIND_ADDR:-127.0.0.1}:56000-56020:56000-56020/udp"
+
+  # --- Optional Profile: 1C2G Low-Memory On-Demand Firefox Takeover (noVNC) ---
+  # Start ONLY during human login/2FA takeover on 1C2G VPS; stop immediately after.
+  lowmem-firefox:
+    image: jlesage/firefox:latest
+    container_name: hub-lowmem-firefox
+    profiles: ["lowmem-firefox"]
+    restart: "no"
+    shm_size: "512m"
+    environment:
+      - TZ=${TZ:-America/Los_Angeles}
+      - DISPLAY_WIDTH=1280
+      - DISPLAY_HEIGHT=720
+      - WEB_AUDIO=0
+      - KEEP_APP_RUNNING=1
+      - ENABLE_CJK_FONT=1
+    volumes:
+      - /data/profiles/${ACCOUNT_ID:-muse-us-01}/firefox:/config
+      - /data/workspace/${ACCOUNT_ID:-muse-us-01}:/workspace
+    ports:
+      - "127.0.0.1:5800:5800"
+
+  # --- Optional Profile: Outbound-Only frp Client (Alternative to Headscale) ---
+  frpc:
+    image: ${FRPC_IMAGE:-fatedier/frpc:v0.61.1}
+    container_name: hub-frpc
+    profiles: ["frp"]
+    restart: unless-stopped
+    network_mode: host
+    command: ["-c", "/etc/frp/frpc.toml"]
+    environment:
+      - FRP_SERVER_ADDR=${FRP_SERVER_ADDR:-hub.example.com}
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN}
+      - NODE_ID=${NODE_ID:-vps-web-01}
+    volumes:
+      - ./frpc.toml:/etc/frp/frpc.toml:ro

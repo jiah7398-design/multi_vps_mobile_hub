@@ -1,0 +1,28 @@
+# ==============================================================================
+# frpc v0.60+ Configuration — Tier 3 Android Node Outbound Private Tunnel
+# ==============================================================================
+# Connects OUTBOUND to Control Plane frps over forced TLS.
+# Account VPS requires ZERO public inbound ports (ADB 5555 & ws-scrcpy 8000 stay
+# strictly bound to 127.0.0.1 and proxied through authenticated node-agent).
+# Assign a unique remotePort in 18000-18999 for each VPS node.
+# ==============================================================================
+
+serverAddr = "{{ .Envs.FRP_SERVER_ADDR }}"
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# Enforce TLS encryption to Control Plane frps
+transport.tls.enable = true
+transport.heartbeatInterval = 30
+transport.heartbeatTimeout = 90
+
+# Expose local loopback Node-Agent (127.0.0.1:8090) strictly into Control Plane's
+# private cp-internal Docker network as http://frps:<remotePort>.
+[[proxies]]
+name = "{{ .Envs.NODE_ID }}-android-agent-http"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8090
+remotePort = 18011

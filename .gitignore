@@ -1,0 +1,72 @@
+# ==============================================================================
+# Multi-VPS Multi-Account Mobile Hub — Repository .gitignore
+# Protects runtime databases, .env secrets, mTLS private keys, and build outputs
+# ==============================================================================
+
+# --- Python Bytecode, Virtualenvs & Test Caches ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+ENV/
+*.egg-info/
+/dist/
+/build/
+
+# --- SQLite Databases & Offline Staging ---
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/data/
+.tus_uploads/
+
+# --- Environment Secrets & Private TLS / Signing Keys ---
+.env
+.env.local
+.env.*.local
+!.env.example
+!deploy/**/.env.example
+
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.key
+*.csr
+*.srl
+deploy/**/certs/private/
+deploy/control-plane/headscale/config/config.yaml
+
+# --- Flutter / Dart / Android / iOS Build Artifacts ---
+mobile_app/.dart_tool/
+mobile_app/build/
+mobile_app/.flutter-plugins
+mobile_app/.flutter-plugins-dependencies
+mobile_app/.packages
+mobile_app/pubspec.lock
+mobile_app/android/.gradle/
+mobile_app/android/captures/
+mobile_app/android/local.properties
+mobile_app/android/key.properties
+mobile_app/android/app/debug/
+mobile_app/android/app/profile/
+mobile_app/android/app/release/
+*.apk
+*.aab
+*.ipa
+
+# --- OS & Editor Files ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

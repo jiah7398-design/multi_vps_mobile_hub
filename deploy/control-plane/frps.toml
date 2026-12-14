@@ -1,0 +1,34 @@
+# ==============================================================================
+# frps v0.60+ Configuration — Control Plane East-West Private Tunnel Server
+# ==============================================================================
+# Account VPS nodes connect OUTBOUND to port 7000 over forced TLS.
+# Mapped remote ports (18000-18999) are bound ONLY inside the Docker cp-internal
+# network (NOT published to the host public interface), so Node-Agent HTTP/WS
+# endpoints are strictly reachable by control-plane and NEVER exposed publicly.
+# ==============================================================================
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+# Mandatory token authentication (injected from FRP_AUTH_TOKEN env var)
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# Enforce TLS on every frpc <-> frps control & data channel
+transport.tls.force = true
+transport.maxPoolCount = 16
+transport.heartbeatTimeout = 90
+
+# Restrict node-agent reverse-mapped ports strictly to internal range
+allowPorts = [
+  { start = 18000, end = 18999 }
+]
+
+# Local-only frps dashboard (reachable only via SSH tunnel or internal mesh)
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "{{ .Envs.FRP_DASHBOARD_PASSWORD }}"
+
+log.to = "console"
+log.level = "info"

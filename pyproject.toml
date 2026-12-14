@@ -1,0 +1,10 @@
+[project]
+name = "multi-vps-mobile-hub"
+version = "0.1.0"
+description = "Phase 1 Multi-VPS Multi-Account Mobile Hub MVP Control Plane and Node Agent"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]

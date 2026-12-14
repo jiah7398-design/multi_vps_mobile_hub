@@ -1,0 +1,32 @@
+name: mobile_hub_app
+description: >-
+  Clean, 100% self-owned Flutter 3.x Mobile Hub for 1:1 Isolated Multi-VPS
+  Multi-Account management (Tier 1 Meta Muse & Google Gemini RPC/SSE,
+  Tier 2 Universal Web Selkies/Neko/Firefox, Tier 3 Native Android ReDroid + ws-scrcpy).
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  web_socket_channel: ^3.0.1
+  http: ^1.2.2
+  webview_flutter: ^4.10.0
+  flutter_markdown: ^0.7.4
+  file_picker: ^8.1.6
+  app_links: ^6.3.3
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

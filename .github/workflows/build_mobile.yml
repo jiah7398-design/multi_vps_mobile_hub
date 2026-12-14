@@ -1,0 +1,249 @@
+name: Build Flutter Mobile Hub APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'mobile_app/**'
+      - '.github/workflows/build_mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build_android_apk:
+    name: Analyze, Test & Build Signed Release APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Android Gradle & keytool Toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter 3.27+ (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Flutter & Dart versions
+        run: flutter --version
+
+      - name: Scaffold Android Gradle wrapper (preserving custom Manifest & Adaptive Vector Icons)
+        run: |
+          if [ ! -f android/build.gradle ] && [ ! -f android/build.gradle.kts ]; then
+            TMP_STAGE="$(mktemp -d)"
+            SAVED_OVERLAY="$(mktemp -d)"
+            if [ -f android/app/src/main/AndroidManifest.xml ]; then
+              mkdir -p "$SAVED_OVERLAY/main"
+              cp android/app/src/main/AndroidManifest.xml "$SAVED_OVERLAY/main/AndroidManifest.xml"
+            fi
+            if [ -d android/app/src/main/res ]; then
+              mkdir -p "$SAVED_OVERLAY/res"
+              cp -r android/app/src/main/res/. "$SAVED_OVERLAY/res/"
+            fi
+
+            flutter create --platforms=android --org com.mobilehub --project-name mobile_hub_app "$TMP_STAGE"
+            mkdir -p android
+            cp -r "$TMP_STAGE/android/." android/
+
+            if [ -f "$SAVED_OVERLAY/main/AndroidManifest.xml" ]; then
+              mkdir -p android/app/src/main
+              cp "$SAVED_OVERLAY/main/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
+            fi
+            if [ -d "$SAVED_OVERLAY/res" ]; then
+              mkdir -p android/app/src/main/res
+              cp -r "$SAVED_OVERLAY/res/." android/app/src/main/res/
+            fi
+            rm -rf "$TMP_STAGE" "$SAVED_OVERLAY"
+          fi
+
+      - name: Configure Release Keystore & Gradle Signing
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p android/app
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-mobilehub2026}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-upload}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "Using ANDROID_KEYSTORE_BASE64 from repository secrets..."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > android/app/upload-keystore.jks
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Generating persistent-ready RSA-2048 release keystore (10000 days validity)..."
+            keytool -genkeypair \
+              -v \
+              -keystore android/app/upload-keystore.jks \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=MultiVPS Mobile Hub, OU=Mobile, O=MobileHub, L=Cloud, S=CA, C=US"
+            base64 -w 0 android/app/upload-keystore.jks > android/app/upload-keystore.jks.base64.txt
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          cat > android/key.properties <<EOF
+          storePassword=$STORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=app/upload-keystore.jks
+          EOF
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          groovy_path = Path("android/app/build.gradle")
+          kts_path = Path("android/app/build.gradle.kts")
+
+          if kts_path.exists():
+              src = kts_path.read_text(encoding="utf-8")
+              if "key.properties" not in src:
+                  loader = (
+                      "val keystoreProperties = java.util.Properties()\n"
+                      "val keystorePropertiesFile = rootProject.file(\"key.properties\")\n"
+                      "if (keystorePropertiesFile.exists()) {\n"
+                      "    java.io.FileInputStream(keystorePropertiesFile).use { stream -> keystoreProperties.load(stream) }\n"
+                      "}\n\nandroid {"
+                  )
+                  assert "android {" in src, "Expected 'android {' block in build.gradle.kts"
+                  src = src.replace("android {", loader, 1)
+                  signing_block = (
+                      "    signingConfigs {\n"
+                      "        create(\"release\") {\n"
+                      "            if (keystorePropertiesFile.exists()) {\n"
+                      "                keyAlias = keystoreProperties.getProperty(\"keyAlias\")\n"
+                      "                keyPassword = keystoreProperties.getProperty(\"keyPassword\")\n"
+                      "                storeFile = rootProject.file(keystoreProperties.getProperty(\"storeFile\"))\n"
+                      "                storePassword = keystoreProperties.getProperty(\"storePassword\")\n"
+                      "            }\n"
+                      "        }\n"
+                      "    }\n\n    buildTypes {"
+                  )
+                  assert "buildTypes {" in src, "Expected 'buildTypes {' block in build.gradle.kts"
+                  src = re.sub(r"^(\s*)buildTypes\s*\{", signing_block, src, count=1, flags=re.MULTILINE)
+                  src = re.sub(
+                      r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                      'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+                      src,
+                  )
+                  kts_path.write_text(src, encoding="utf-8")
+                  print("Patched android/app/build.gradle.kts with release signingConfig.")
+          elif groovy_path.exists():
+              src = groovy_path.read_text(encoding="utf-8")
+              if "key.properties" not in src:
+                  loader = (
+                      "def keystoreProperties = new java.util.Properties()\n"
+                      "def keystorePropertiesFile = rootProject.file('key.properties')\n"
+                      "if (keystorePropertiesFile.exists()) {\n"
+                      "    keystorePropertiesFile.withInputStream { stream -> keystoreProperties.load(stream) }\n"
+                      "}\n\nandroid {"
+                  )
+                  assert "android {" in src, "Expected 'android {' block in build.gradle"
+                  src = src.replace("android {", loader, 1)
+                  signing_block = (
+                      "    signingConfigs {\n"
+                      "        release {\n"
+                      "            if (keystorePropertiesFile.exists()) {\n"
+                      "                keyAlias = keystoreProperties.getProperty('keyAlias')\n"
+                      "                keyPassword = keystoreProperties.getProperty('keyPassword')\n"
+                      "                storeFile = rootProject.file(keystoreProperties.getProperty('storeFile'))\n"
+                      "                storePassword = keystoreProperties.getProperty('storePassword')\n"
+                      "            }\n"
+                      "        }\n"
+                      "    }\n\n    buildTypes {"
+                  )
+                  assert "buildTypes {" in src, "Expected 'buildTypes {' block in build.gradle"
+                  src = re.sub(r"^(\s*)buildTypes\s*\{", signing_block, src, count=1, flags=re.MULTILINE)
+                  src = re.sub(
+                      r"signingConfig\s*=?\s*signingConfigs\.debug",
+                      "signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug",
+                      src,
+                  )
+                  groovy_path.write_text(src, encoding="utf-8")
+                  print("Patched android/app/build.gradle with release signingConfig.")
+          else:
+              raise FileNotFoundError("Neither build.gradle nor build.gradle.kts found under android/app/")
+          PY
+
+      - name: Backup auto-generated Signing Keystore Artifact
+        if: steps.keystore.outputs.generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signing-keystore-backup
+          path: |
+            mobile_app/android/app/upload-keystore.jks
+            mobile_app/android/app/upload-keystore.jks.base64.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Static analysis (flutter analyze)
+        run: flutter analyze
+
+      - name: Run unit & widget tests (flutter test)
+        run: flutter test --reporter expanded
+
+      - name: Build Signed Android Release APK
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk multi-vps-mobile-hub-v1.0.0.apk
+          ls -lh multi-vps-mobile-hub-v1.0.0.apk
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: multi-vps-mobile-hub-release-apk
+          path: |
+            mobile_app/multi-vps-mobile-hub-v1.0.0.apk
+            mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish / Update GitHub Release for 1-Tap Android Download
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' &&
+           (github.ref == 'refs/heads/main' ||
+            github.ref == 'refs/heads/master' ||
+            startsWith(github.ref, 'refs/tags/')))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0-latest' }}
+          name: 多VPS账号中枢 Android Release (v1.0.0)
+          body: |
+            ### 📱 多VPS账号中枢 (Multi-VPS Multi-Account Mobile Hub) — Android Release APK
+            - **直接下载安装**：在手机浏览器点击下方 **`multi-vps-mobile-hub-v1.0.0.apk`** 即可安装（内置 Tier 1 Muse/Gemini、Tier 2 隔离浏览器、Tier 3 ReDroid 原生云安卓演示与真实控制面一键配对）。
+            - **一键配对**：部署中心控制面后，复制输出的配对 JSON，打开 App **设置 → 一键从剪贴板导入配对 JSON** 即可秒连。
+            - **无缝覆盖升级提示**：首次构建若未配置 `ANDROID_KEYSTORE_BASE64` Secret，请从本次 Actions Artifacts 下载 `signing-keystore-backup` 中的 `.base64.txt` 存入仓库 Secret `ANDROID_KEYSTORE_BASE64`，后续每次推送构建均可同签名无缝覆盖升级。
+          files: mobile_app/multi-vps-mobile-hub-v1.0.0.apk
+          draft: false
+          prerelease: false
+          make_latest: 'true'

@@ -1,0 +1,135 @@
+# ==============================================================================
+# Multi-VPS Mobile Hub — Tier 3 Native Android Node (ReDroid + ws-scrcpy)
+# ==============================================================================
+# Recommended Host: ARM64 (aarch64) 4C8G Linux VPS (no /dev/kvm required!)
+# Kernel Prerequisite: binder_linux (devices=binder,hwbinder,vndbinder)
+#                      Run ./bootstrap_android_node.sh first for kernel preflight.
+#
+# Security & Isolation Guarantees:
+#   - ADB TCP (5555), ws-scrcpy (8000), and node-agent (8090) bind STRICTLY
+#     to host loopback 127.0.0.1 — ZERO public inbound ports exposed!
+#   - Persistent Android /data volume at /data/redroid/${ACCOUNT_ID} (chmod 700)
+#   - 100% native VPS public IP egress (NO Exit Node)
+#   - Covers native Android APK apps (iOS-only apps require Web fallback or macOS/iOS relay)
+# ==============================================================================
+
+services:
+  redroid:
+    image: ${REDROID_IMAGE:-redroid/redroid:13.0.0-arm64}
+    container_name: hub-redroid
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /data/redroid/${ACCOUNT_ID:-android-sg-01}:/data
+    ports:
+      # Bound STRICTLY to 127.0.0.1 — NEVER expose ADB port 5555 publicly!
+      - "127.0.0.1:5555:5555"
+    command:
+      - "androidboot.redroid_width=720"
+      - "androidboot.redroid_height=1280"
+      - "androidboot.redroid_dpi=320"
+      - "androidboot.redroid_fps=20"
+      - "androidboot.redroid_gpu_mode=${REDROID_GPU_MODE:-guest}"
+      - "androidboot.use_memfd=true"
+    networks:
+      - android-internal
+
+  ws-scrcpy:
+    image: ${WS_SCRCPY_IMAGE:-netristv/ws-scrcpy:latest}
+    container_name: hub-ws-scrcpy
+    restart: unless-stopped
+    depends_on:
+      - redroid
+    environment:
+      - ADB_SERVER_HOST=redroid
+      - ADB_SERVER_PORT=5555
+      - TZ=${TZ:-Asia/Singapore}
+    ports:
+      # Bound STRICTLY to 127.0.0.1 — accessed solely through node-agent / Control Plane proxy
+      - "127.0.0.1:8000:8000"
+    networks:
+      - android-internal
+
+  node-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/node-web-tier1-tier2/Dockerfile.agent
+      args:
+        INSTALL_ADB: "true"
+    image: multi-vps-hub/node-agent-android:latest
+    container_name: hub-node-agent-android
+    restart: unless-stopped
+    depends_on:
+      - redroid
+      - ws-scrcpy
+    # Host network mode lets loopback node-agent (127.0.0.1:8090) reach local ADB
+    # (127.0.0.1:5555), ws-scrcpy (127.0.0.1:8000), frpc, and tailscale0 cleanly.
+    network_mode: host
+    command:
+      [
+        "uvicorn",
+        "backend.node_agent.app:app",
+        "--host",
+        "${LISTEN_HOST:-127.0.0.1}",
+        "--port",
+        "${LISTEN_PORT:-8090}",
+      ]
+    environment:
+      - NODE_ID=${NODE_ID:-vps-sg-android-01}
+      - ACCOUNT_ID=${ACCOUNT_ID:-android-sg-01}
+      - ACCOUNT_ALIAS=${ACCOUNT_ALIAS:-Android-SG-01}
+      - TIER=tier3_android
+      - PLATFORM_TYPE=android_app
+      - LIVE_ENGINE=redroid_ws_scrcpy
+      - REGION=${REGION:-SG}
+      - EGRESS_IP_MASKED=${EGRESS_IP_MASKED:-.xxx}
+      - ACCENT_HEX=${ACCENT_HEX:-#F59E0B}
+      - PROFILE_DIR=/data/redroid/${ACCOUNT_ID:-android-sg-01}
+      - WORKSPACE_DIR=/data/workspace/${ACCOUNT_ID:-android-sg-01}
+      - ADB_TARGET=127.0.0.1:5555
+      - WS_SCRCPY_URL=ws://127.0.0.1:8000
+      - CONTROL_PLANE_WS_URL=${CONTROL_PLANE_WS_URL:-ws://100.64.0.1:8080/v1/agent/stream}
+      - AGENT_TOKEN=${AGENT_TOKEN}
+      - ADVERTISE_HTTP_URL=${ADVERTISE_HTTP_URL:-http://100.64.0.21:8090}
+      - LISTEN_HOST=${LISTEN_HOST:-127.0.0.1}
+      - LISTEN_PORT=${LISTEN_PORT:-8090}
+      - HEALTHCHECKS_PING_URL=${HEALTHCHECKS_PING_URL:-}
+      - TIMEZONE_NAME=${TZ:-Asia/Singapore}
+      - TZ=${TZ:-Asia/Singapore}
+      - ENABLE_WATCHDOG_SCHEDULER=${ENABLE_WATCHDOG_SCHEDULER:-true}
+      - NODE_MOCK_UPSTREAM=${NODE_MOCK_UPSTREAM:-false}
+      - LIVE_IDLE_PAUSE_SEC=${LIVE_IDLE_PAUSE_SEC:-30}
+    volumes:
+      - /data/redroid/${ACCOUNT_ID:-android-sg-01}:/data/redroid/${ACCOUNT_ID:-android-sg-01}
+      - /data/workspace/${ACCOUNT_ID:-android-sg-01}:/data/workspace/${ACCOUNT_ID:-android-sg-01}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # --- Optional Profile: Outbound-Only frp Client (Alternative to Headscale) ---
+  frpc:
+    image: ${FRPC_IMAGE:-fatedier/frpc:v0.61.1}
+    container_name: hub-frpc-android
+    profiles: ["frp"]
+    restart: unless-stopped
+    network_mode: host
+    command: ["-c", "/etc/frp/frpc.toml"]
+    environment:
+      - FRP_SERVER_ADDR=${FRP_SERVER_ADDR:-hub.example.com}
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN}
+      - NODE_ID=${NODE_ID:-vps-sg-android-01}
+    volumes:
+      - ./frpc.toml:/etc/frp/frpc.toml:ro
+
+networks:
+  android-internal:
+    driver: bridge

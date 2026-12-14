@@ -1,0 +1,173 @@
+# ==============================================================================
+# Multi-VPS Multi-Account Mobile Hub — Control Plane Production Stack
+# ==============================================================================
+# Services:
+#   - caddy         : Public HTTPS/WSS + TLS 1.3 + toggleable client mTLS gateway
+#   - control-plane : FastAPI/Uvicorn Sticky-Pinning Hub & WSS Multiplexer
+#   - headscale     : Self-hosted Tailscale WireGuard control server (East-West mesh)
+#   - frps          : Outbound-only reverse tunnel server for account VPS nodes
+#   - uptime-kuma   : Node & service health monitoring dashboard (localhost-only)
+#   - ntfy          : Self-hosted Android/cross-platform push alerts (Deep-Link)
+#   - bark-server   : Self-hosted iOS APNs push alerts (Deep-Link)
+#
+# Strict security:
+#   - Only Caddy (80/443) and frps (7000) listen on public interfaces.
+#   - Headscale, Control Plane, Uptime Kuma, ntfy, and Bark bind to 127.0.0.1
+#     (or private Docker cp-internal network) by default.
+# ==============================================================================
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: hub-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - HUB_DOMAIN=${HUB_DOMAIN:-hub.example.com}
+      - ACME_EMAIL=${ACME_EMAIL:-admin@example.com}
+      - CADDY_TLS_MODE=${CADDY_TLS_MODE:-standard}
+      - CADDY_MTLS_MODE=${CADDY_MTLS_MODE:-require_and_verify}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs/public:/etc/caddy/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    networks:
+      - cp-internal
+
+  control-plane:
+    build:
+      context: ../..
+      dockerfile: deploy/control-plane/Dockerfile.cp
+    image: multi-vps-hub/control-plane:latest
+    container_name: hub-control-plane
+    restart: unless-stopped
+    ports:
+      # Localhost / Tailscale mesh bind ONLY (never expose 8080 to 0.0.0.0)
+      - "${CP_BIND_ADDR:-127.0.0.1}:8080:8080"
+    environment:
+      - CP_JWT_SECRET=${CP_JWT_SECRET}
+      - CP_AGENT_TOKEN=${CP_AGENT_TOKEN}
+      - CP_DB_PATH=/data/control-plane/db/control_plane.sqlite3
+      - CP_STAGING_DIR=/data/control-plane/staged
+      - CP_REQUIRE_MTLS=${CP_REQUIRE_MTLS:-false}
+      - CP_ALLOWED_CLIENT_CERT_DNS=${CP_ALLOWED_CLIENT_CERT_DNS:-CN=mobile-hub-phone}
+      - CP_TAKEOVER_TTL_SECONDS=${CP_TAKEOVER_TTL_SECONDS:-300}
+      - CP_BARK_URL=${CP_BARK_URL:-}
+      - CP_NTFY_URL=${CP_NTFY_URL:-http://ntfy:80}
+      - CP_NTFY_TOPIC=${CP_NTFY_TOPIC:-hub-takeover-alerts}
+      - CP_NTFY_TOKEN=${CP_NTFY_TOKEN:-}
+      - TZ=${TZ:-UTC}
+    volumes:
+      - cp_data:/data/control-plane
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - cp-internal
+
+  headscale:
+    image: headscale/headscale:0.23.0
+    container_name: hub-headscale
+    restart: unless-stopped
+    command: serve
+    ports:
+      # Bind to localhost or reverse-proxy via Caddy subdomain if exposing Headscale API
+      - "${HEADSCALE_BIND_ADDR:-127.0.0.1}:8081:8080"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./headscale/config:/etc/headscale
+      - headscale_data:/var/lib/headscale
+      - headscale_run:/var/run/headscale
+    networks:
+      - cp-internal
+
+  frps:
+    # Official upstream fatedier/frps image (alternative: snowdreamtech/frps:alpine)
+    image: ${FRPS_IMAGE:-fatedier/frps:v0.61.1}
+    container_name: hub-frps
+    restart: unless-stopped
+    command: ["-c", "/etc/frp/frps.toml"]
+    ports:
+      # ONLY the TLS tunnel ingress port is exposed publicly.
+      # Remote ports 18000-18999 stay strictly inside cp-internal for control-plane.
+      - "${FRP_BIND_PORT:-7000}:7000/tcp"
+    environment:
+      - FRP_AUTH_TOKEN=${FRP_AUTH_TOKEN}
+      - FRP_DASHBOARD_PASSWORD=${FRP_DASHBOARD_PASSWORD}
+    volumes:
+      - ./frps.toml:/etc/frp/frps.toml:ro
+    networks:
+      - cp-internal
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: hub-uptime-kuma
+    restart: unless-stopped
+    ports:
+      # Access securely via SSH port-forward (ssh -L 3001:127.0.0.1:3001) or Headscale
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - cp-internal
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: hub-ntfy
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      - TZ=${TZ:-UTC}
+      - NTFY_BASE_URL=https://ntfy.${HUB_DOMAIN:-hub.example.com}
+      - NTFY_CACHE_FILE=/var/cache/ntfy/cache.db
+      - NTFY_ATTACHMENT_CACHE_DIR=/var/cache/ntfy/attachments
+      - NTFY_BEHIND_PROXY=true
+    ports:
+      - "127.0.0.1:8082:80"
+    volumes:
+      - ntfy_cache:/var/cache/ntfy
+      - ntfy_etc:/etc/ntfy
+    networks:
+      - cp-internal
+
+  bark-server:
+    image: finab/bark-server:latest
+    container_name: hub-bark-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:8080"
+    volumes:
+      - bark_data:/data
+    networks:
+      - cp-internal
+
+networks:
+  cp-internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  cp_data:
+  headscale_data:
+  headscale_run:
+  uptime_kuma_data:
+  ntfy_cache:
+  ntfy_etc:
+  bark_data:

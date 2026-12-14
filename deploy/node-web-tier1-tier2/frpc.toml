@@ -1,0 +1,27 @@
+# ==============================================================================
+# frpc v0.60+ Configuration — Tier 1/2 Web Node Outbound Private Tunnel
+# ==============================================================================
+# Connects OUTBOUND to Control Plane frps over forced TLS.
+# Account VPS requires ZERO public inbound ports (UFW default deny incoming).
+# Update remotePort (unique in 18000-18999 per VPS) or let bootstrap_web_node.sh set it.
+# ==============================================================================
+
+serverAddr = "{{ .Envs.FRP_SERVER_ADDR }}"
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# Enforce TLS encryption to Control Plane frps
+transport.tls.enable = true
+transport.heartbeatInterval = 30
+transport.heartbeatTimeout = 90
+
+# Expose local loopback Node-Agent (127.0.0.1:8090) strictly into Control Plane's
+# private cp-internal Docker network as http://frps:<remotePort>.
+[[proxies]]
+name = "{{ .Envs.NODE_ID }}-agent-http"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8090
+remotePort = 18001
