@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -14,13 +15,9 @@ import '../theme/account_palette.dart';
 
 typedef LiveControlCallback = void Function(Map<String, dynamic> event);
 
-/// Tab 2 — Unified Live Screen supporting BOTH:
-/// - **Tier 2 Universal Web** (`Selkies` / `Neko` / `firefox_novnc`)
-/// - **Tier 3 Native Android** (`ReDroid` + `ws-scrcpy` with dedicated Android Virtual Nav Bar + APK push)
-///
-/// Smoothly switches between `"远程实时画面"` (`WebViewWidget` connected to
-/// `/v1/proxy/{node_id}/live/?token=<tok>&fps=<fps>`) and `"触控指令画布"`, while
-/// transmitting touch/key/Android-nav/APK-install events over `/v1/proxy/{node_id}/live/ws`.
+/// Tab 2 — Parsec-style Full-Bleed Remote Screen supporting both isolated web sessions
+/// and cloud native Android sessions (`TierType.tier3Android`) with a floating glass
+/// control dock and Chinese Android virtual nav bar.
 class LiveScreenTab extends ConsumerStatefulWidget {
   const LiveScreenTab({
     super.key,
@@ -32,8 +29,8 @@ class LiveScreenTab extends ConsumerStatefulWidget {
   final LiveControlCallback? onControlEvent;
 
   /// Enables embedded `WebViewWidget` rendering on mobile devices when connected.
-  /// Defaults to `false` until the user taps `"加载远程实时桌面/云安卓画面"` so widget tests
-  /// run cleanly without requiring a native WebView platform implementation.
+  /// Defaults to `false` until the user taps `"打开实时画面"` so widget tests run
+  /// cleanly without requiring a native WebView platform implementation.
   final bool enableEmbeddedWebView;
 
   @override
@@ -50,7 +47,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
   String? _webViewBoundNodeId;
   WebViewController? _webViewController;
 
-  String _lastEventLog = '轻触画布发送坐标指令，或点击下方按钮加载实时远程画面';
+  String _lastEventLog = '轻点画面可直接触控，或点击下方打开实时画面';
   Offset? _lastTapNormalized;
 
   @override
@@ -104,13 +101,13 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
         (dynamic raw) {
           if (!mounted) return;
           setState(() {
-            _lastEventLog = '收到节点回执: $raw';
+            _lastEventLog = '已同步远端回执';
           });
         },
         onError: (Object error) {
           if (!mounted) return;
           setState(() {
-            _lastEventLog = '实时通道异常: $error';
+            _lastEventLog = '实时通道连接异常，请稍后重试';
           });
         },
       );
@@ -151,7 +148,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
             defaultTargetPlatform != TargetPlatform.iOS)) {
       setState(() {
         _showWebView = false;
-        _lastEventLog = '当前平台非 Android/iOS，已保持触控指令画布模式';
+        _lastEventLog = '当前为触控板预览模式';
       });
       return;
     }
@@ -159,7 +156,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
       final Uri target = _buildLiveWebUri(account, hub);
       final WebViewController ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(const Color(0xFF020617))
+        ..setBackgroundColor(const Color(0xFF090D16))
         ..setNavigationDelegate(
           NavigationDelegate(
             onPageStarted: (_) {
@@ -174,7 +171,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
               if (!mounted) return;
               setState(() {
                 _isWebViewLoading = false;
-                _lastEventLog = '远程画面加载提示: ${err.description}';
+                _lastEventLog = '画面加载提示: ${err.description}';
               });
             },
           ),
@@ -190,7 +187,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
       setState(() {
         _showWebView = false;
         _isWebViewLoading = false;
-        _lastEventLog = 'WebView 不可用，已自动回退至触控指令画布 ($error)';
+        _lastEventLog = '已切换回触控板模式';
       });
     }
   }
@@ -239,7 +236,7 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
       }
     }
     setState(() {
-      _lastEventLog = '已发送指令: ${jsonEncode(event)}';
+      _lastEventLog = '操作已发送';
     });
   }
 
@@ -252,7 +249,10 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
       context: context,
       builder: (BuildContext ctx) {
         return AlertDialog(
-          title: Text('向 ${account.alias} 发送键盘输入'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: Text('向 ${account.alias} 输入文字'),
           content: TextField(
             controller: textCtrl,
             autofocus: true,
@@ -320,7 +320,12 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
     final HubState hub = ref.watch(hubControllerProvider);
     final AccountNodeSummary? account = hub.activeAccount;
     if (account == null) {
-      return const Center(child: Text('暂无选中的远程节点'));
+      return Center(
+        child: Text(
+          '暂无选中的账号',
+          style: TextStyle(color: AccountPalette.secondaryText(context)),
+        ),
+      );
     }
 
     _reloadWebViewIfAccountChanged(account, hub);
@@ -330,61 +335,24 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
     final bool inHumanTakeover = account.requiresHumanTakeover ||
         (hub.liveState.takeoverToken ?? '').isNotEmpty;
 
-    return Column(
-      children: <Widget>[
-        if (inHumanTakeover)
-          _HumanTakeoverBanner(
-            account: account,
-            hasTakeoverToken: (hub.liveState.takeoverToken ?? '').isNotEmpty,
-            onCompleteTakeover: () {
-              ref.read(hubControllerProvider.notifier).completeHumanTakeover();
-            },
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF090D16),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: inHumanTakeover
+                  ? const Color(0xFFF43F5E).withAlpha(190)
+                  : AccountPalette.subtleBorder(context),
+              width: inHumanTakeover ? 1.6 : 0.9,
+            ),
           ),
-        _LiveControlToolbar(
-          account: account,
-          accent: accent,
-          liveState: hub.liveState,
-          showWebView: _showWebView,
-          onToggleStream: () {
-            final HubController ctrl =
-                ref.read(hubControllerProvider.notifier);
-            if (hub.liveState.isStreaming) {
-              ctrl.pauseLiveStream(reason: 'user_toggle');
-              _disconnectLiveWs();
-            } else {
-              ctrl.startLiveStream();
-              _ensureLiveWsConnected(account, hub);
-            }
-          },
-          onSelectFps: (int fps) {
-            ref.read(hubControllerProvider.notifier).setLiveFps(fps);
-          },
-          onOpenKeyboard: () => _showSoftKeyboardDialog(account, hub),
-          onSelectViewMode: (bool wantWebView) {
-            if (wantWebView) {
-              _openEmbeddedWebView(account, hub);
-            } else {
-              setState(() => _showWebView = false);
-            }
-          },
-          onReloadWebView: () => _openEmbeddedWebView(account, hub),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF020617),
-                  border: Border.all(
-                    color: inHumanTakeover
-                        ? const Color(0xFFEF4444)
-                        : accent.withAlpha(120),
-                    width: 1.5,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                ),
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
                 child: _showWebView && _webViewController != null
                     ? Stack(
                         children: <Widget>[
@@ -403,9 +371,12 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
                         liveState: hub.liveState,
                         lastTapNormalized: _lastTapNormalized,
                         lastEventLog: _lastEventLog,
+                        topInset: inHumanTakeover ? 72 : 18,
+                        bottomInset: isAndroidTier ? 128 : 74,
                         onLoadRemoteWebView: () =>
                             _openEmbeddedWebView(account, hub),
                         onTapPosition: (Offset normalized, Size canvasSize) {
+                          HapticFeedback.selectionClick();
                           setState(() {
                             _lastTapNormalized = normalized;
                           });
@@ -440,115 +411,168 @@ class _LiveScreenTabState extends ConsumerState<LiveScreenTab> {
                         },
                       ),
               ),
-            ),
+              if (inHumanTakeover)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  right: 10,
+                  child: _FloatingHumanTakeoverPill(
+                    account: account,
+                    onCompleteTakeover: () {
+                      HapticFeedback.mediumImpact();
+                      ref
+                          .read(hubControllerProvider.notifier)
+                          .completeHumanTakeover();
+                    },
+                  ),
+                ),
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 10,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (isAndroidTier) ...<Widget>[
+                      _AndroidVirtualNavBar(
+                        accent: accent,
+                        onBack: () {
+                          HapticFeedback.selectionClick();
+                          _sendLiveControl(account, hub, <String, dynamic>{
+                            'action': 'android_nav',
+                            'nav': 'BACK',
+                            'button': 'BACK',
+                            'keycode': 4,
+                          });
+                        },
+                        onHome: () {
+                          HapticFeedback.selectionClick();
+                          _sendLiveControl(account, hub, <String, dynamic>{
+                            'action': 'android_nav',
+                            'nav': 'HOME',
+                            'button': 'HOME',
+                            'keycode': 3,
+                          });
+                        },
+                        onRecents: () {
+                          HapticFeedback.selectionClick();
+                          _sendLiveControl(account, hub, <String, dynamic>{
+                            'action': 'android_nav',
+                            'nav': 'RECENTS',
+                            'button': 'RECENTS',
+                            'keycode': 187,
+                          });
+                        },
+                        onPushApk: () {
+                          HapticFeedback.selectionClick();
+                          _pushApkToAndroidNode(account, hub);
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    _FloatingControlDock(
+                      accent: accent,
+                      liveState: hub.liveState,
+                      showWebView: _showWebView,
+                      onToggleStream: () {
+                        HapticFeedback.selectionClick();
+                        final HubController ctrl =
+                            ref.read(hubControllerProvider.notifier);
+                        if (hub.liveState.isStreaming) {
+                          ctrl.pauseLiveStream(reason: 'user_toggle');
+                          _disconnectLiveWs();
+                        } else {
+                          ctrl.startLiveStream();
+                          _ensureLiveWsConnected(account, hub);
+                        }
+                      },
+                      onToggleViewMode: () {
+                        HapticFeedback.selectionClick();
+                        if (_showWebView) {
+                          setState(() => _showWebView = false);
+                        } else {
+                          _openEmbeddedWebView(account, hub);
+                        }
+                      },
+                      onCycleFps: () {
+                        HapticFeedback.selectionClick();
+                        final int nextFps = hub.liveState.fps >= 30 ? 15 : 30;
+                        ref
+                            .read(hubControllerProvider.notifier)
+                            .setLiveFps(nextFps);
+                      },
+                      onOpenKeyboard: () {
+                        HapticFeedback.selectionClick();
+                        _showSoftKeyboardDialog(account, hub);
+                      },
+                      onReloadWebView: () {
+                        HapticFeedback.selectionClick();
+                        _openEmbeddedWebView(account, hub);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-        if (isAndroidTier)
-          _AndroidVirtualNavBar(
-            accent: accent,
-            onBack: () => _sendLiveControl(account, hub, <String, dynamic>{
-              'action': 'android_nav',
-              'nav': 'BACK',
-              'button': 'BACK',
-              'keycode': 4,
-            }),
-            onHome: () => _sendLiveControl(account, hub, <String, dynamic>{
-              'action': 'android_nav',
-              'nav': 'HOME',
-              'button': 'HOME',
-              'keycode': 3,
-            }),
-            onRecents: () => _sendLiveControl(account, hub, <String, dynamic>{
-              'action': 'android_nav',
-              'nav': 'RECENTS',
-              'button': 'RECENTS',
-              'keycode': 187,
-            }),
-            onPushApk: () => _pushApkToAndroidNode(account, hub),
-          ),
-      ],
+      ),
     );
   }
 }
 
-/// Explicit Human Takeover Mode Banner + One-Tap Credential Refresh Button.
-class _HumanTakeoverBanner extends StatelessWidget {
-  const _HumanTakeoverBanner({
+/// Sleek floating top pill shown only when human login/2FA confirmation is needed.
+class _FloatingHumanTakeoverPill extends StatelessWidget {
+  const _FloatingHumanTakeoverPill({
     required this.account,
-    required this.hasTakeoverToken,
     required this.onCompleteTakeover,
   });
 
   final AccountNodeSummary account;
-  final bool hasTakeoverToken;
   final VoidCallback onCompleteTakeover;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       key: const ValueKey<String>('human_takeover_banner'),
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFF450A0A),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFFEF4444), width: 1.2),
-        ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1F1219).withAlpha(235),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF43F5E).withAlpha(180)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              const Icon(
-                Icons.security_rounded,
-                color: Color(0xFFFCA5A5),
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '人工接管模式 · ${account.alias} (${account.healthState.wireValue})',
-                  style: const TextStyle(
-                    color: Color(0xFFFEE2E2),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              if (hasTakeoverToken)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF991B1B),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text(
-                    '300s 令牌已就绪',
-                    style: TextStyle(fontSize: 10, color: Colors.white),
-                  ),
-                ),
-            ],
+          const Icon(
+            Icons.lock_person_rounded,
+            color: Color(0xFFFDA4AF),
+            size: 18,
           ),
-          const SizedBox(height: 6),
-          const Text(
-            '自动保活已熔断暂停（零绕过合规边界）。请在下方原生画面中亲自完成登录或 2FA 验证，完成后点击下方按钮刷新凭证。',
-            style: TextStyle(color: Color(0xFFFECACA), fontSize: 11.5),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              '请在下方亲自完成一次登录确认',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              key: const ValueKey<String>('takeover_complete_btn'),
-              onPressed: onCompleteTakeover,
-              icon: const Icon(Icons.verified_user_rounded, size: 18),
-              label: const Text('已完成登录/验证，刷新凭证恢复保活'),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF16A34A),
-                foregroundColor: Colors.white,
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            key: const ValueKey<String>('takeover_complete_btn'),
+            onPressed: onCompleteTakeover,
+            icon: const Icon(Icons.check_rounded, size: 16),
+            label: const Text('登录完成', style: TextStyle(fontSize: 12)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: Colors.white,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
           ),
@@ -558,106 +582,144 @@ class _HumanTakeoverBanner extends StatelessWidget {
   }
 }
 
-class _LiveControlToolbar extends StatelessWidget {
-  const _LiveControlToolbar({
-    required this.account,
+/// Parsec-style compact floating glass dock at the bottom of the viewport.
+class _FloatingControlDock extends StatelessWidget {
+  const _FloatingControlDock({
     required this.accent,
     required this.liveState,
     required this.showWebView,
     required this.onToggleStream,
-    required this.onSelectFps,
+    required this.onToggleViewMode,
+    required this.onCycleFps,
     required this.onOpenKeyboard,
-    required this.onSelectViewMode,
     required this.onReloadWebView,
   });
 
-  final AccountNodeSummary account;
   final Color accent;
   final LiveSessionState liveState;
   final bool showWebView;
   final VoidCallback onToggleStream;
-  final ValueChanged<int> onSelectFps;
+  final VoidCallback onToggleViewMode;
+  final VoidCallback onCycleFps;
   final VoidCallback onOpenKeyboard;
-  final ValueChanged<bool> onSelectViewMode;
   final VoidCallback onReloadWebView;
 
   @override
   Widget build(BuildContext context) {
+    final int fps = liveState.fps >= 30 ? 30 : 15;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      color: const Color(0xFF111C33),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withAlpha(220),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white.withAlpha(24)),
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            SegmentedButton<bool>(
-              key: const ValueKey<String>('live_view_mode_toggle'),
-              segments: const <ButtonSegment<bool>>[
-                ButtonSegment<bool>(
-                  value: false,
-                  icon: Icon(Icons.touch_app_outlined, size: 16),
-                  label: Text('触控指令画布'),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  icon: Icon(Icons.connected_tv_rounded, size: 16),
-                  label: Text('远程实时画面'),
-                ),
-              ],
-              selected: <bool>{showWebView},
-              onSelectionChanged: (Set<bool> selection) {
-                if (selection.isNotEmpty) {
-                  onSelectViewMode(selection.first);
-                }
-              },
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.tonalIcon(
+            _DockActionChip(
               key: const ValueKey<String>('live_stream_toggle_btn'),
-              onPressed: onToggleStream,
-              icon: Icon(
-                liveState.isStreaming
-                    ? Icons.pause_circle_outline
-                    : Icons.play_circle_outline,
-                size: 18,
-              ),
-              label: Text(liveState.isStreaming ? '暂停推流' : '启动画面'),
+              icon: liveState.isStreaming
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              label: liveState.isStreaming ? '暂停' : '开启',
+              highlighted: liveState.isStreaming,
+              accent: accent,
+              onTap: onToggleStream,
             ),
-            const SizedBox(width: 8),
-            SegmentedButton<int>(
+            const SizedBox(width: 6),
+            _DockActionChip(
+              key: const ValueKey<String>('live_view_mode_toggle'),
+              icon: showWebView
+                  ? Icons.touch_app_outlined
+                  : Icons.tv_rounded,
+              label: showWebView ? '触控板' : '实时画面',
+              highlighted: showWebView,
+              accent: accent,
+              onTap: onToggleViewMode,
+            ),
+            const SizedBox(width: 6),
+            _DockActionChip(
+              key: const ValueKey<String>('live_keyboard_btn'),
+              icon: Icons.keyboard_alt_outlined,
+              label: '输入',
+              highlighted: false,
+              accent: accent,
+              onTap: onOpenKeyboard,
+            ),
+            const SizedBox(width: 6),
+            _DockActionChip(
               key: const ValueKey<String>('fps_saver_toggle'),
-              segments: const <ButtonSegment<int>>[
-                ButtonSegment<int>(value: 15, label: Text('15fps 省流')),
-                ButtonSegment<int>(value: 30, label: Text('30fps 流畅')),
-              ],
-              selected: <int>{liveState.fps >= 30 ? 30 : 15},
-              onSelectionChanged: (Set<int> selection) {
-                if (selection.isNotEmpty) {
-                  onSelectFps(selection.first);
-                }
-              },
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.outlined(
-              tooltip: '唤起软键盘发送文字',
-              onPressed: onOpenKeyboard,
-              icon: const Icon(Icons.keyboard_alt_outlined, size: 19),
+              icon: Icons.speed_rounded,
+              label: '$fps帧',
+              highlighted: fps >= 30,
+              accent: accent,
+              onTap: onCycleFps,
             ),
             if (showWebView) ...<Widget>[
-              const SizedBox(width: 4),
-              IconButton.outlined(
-                tooltip: '刷新远程实时画面',
-                onPressed: onReloadWebView,
-                icon: Icon(Icons.refresh_rounded, size: 19, color: accent),
+              const SizedBox(width: 6),
+              _DockActionChip(
+                icon: Icons.refresh_rounded,
+                label: '刷新',
+                highlighted: false,
+                accent: accent,
+                onTap: onReloadWebView,
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DockActionChip extends StatelessWidget {
+  const _DockActionChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.highlighted,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool highlighted;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: highlighted ? accent.withAlpha(65) : Colors.white.withAlpha(16),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 16,
+                color: highlighted ? Colors.white : const Color(0xFFE2E8F0),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: highlighted ? Colors.white : const Color(0xFFE2E8F0),
+                  fontSize: 12,
+                  fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -671,6 +733,8 @@ class _InteractiveLiveCanvas extends StatelessWidget {
     required this.liveState,
     required this.lastTapNormalized,
     required this.lastEventLog,
+    required this.topInset,
+    required this.bottomInset,
     required this.onLoadRemoteWebView,
     required this.onTapPosition,
     required this.onDragDelta,
@@ -681,6 +745,8 @@ class _InteractiveLiveCanvas extends StatelessWidget {
   final LiveSessionState liveState;
   final Offset? lastTapNormalized;
   final String lastEventLog;
+  final double topInset;
+  final double bottomInset;
   final VoidCallback onLoadRemoteWebView;
   final void Function(Offset normalized, Size size) onTapPosition;
   final ValueChanged<Offset> onDragDelta;
@@ -688,8 +754,9 @@ class _InteractiveLiveCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isAndroid = account.tier == TierType.tier3Android;
-    final String resolution =
-        liveState.info?.resolution ?? (isAndroid ? '720x1280' : '1280x720');
+    final String flag = AccountPalette.regionFlag(account.region);
+    final String region =
+        account.region.isEmpty ? '专属线路' : account.region;
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -717,77 +784,75 @@ class _InteractiveLiveCanvas extends StatelessWidget {
             children: <Widget>[
               Center(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.fromLTRB(20, topInset, 20, bottomInset),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Icon(
-                        isAndroid
-                            ? Icons.phone_android_rounded
-                            : Icons.desktop_windows_rounded,
-                        size: 48,
-                        color: liveState.isStreaming
-                            ? accent
-                            : const Color(0xFF475569),
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: accent.withAlpha(36),
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: Icon(
+                          isAndroid
+                              ? Icons.smartphone_rounded
+                              : Icons.tv_rounded,
+                          size: 32,
+                          color: liveState.isStreaming
+                              ? accent
+                              : const Color(0xFF94A3B8),
+                        ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       Text(
-                        '${account.liveEngine.displayLabel} · $resolution @ ${liveState.fps}fps',
+                        isAndroid
+                            ? '${account.alias} · 云端安卓屏幕'
+                            : '${account.alias} · 云端独立屏幕',
+                        textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        isAndroid
-                            ? 'Tier 3 云端原生 Android (ReDroid + ws-scrcpy) · 127.0.0.1:5555'
-                            : 'Tier 2 物理隔离浏览器 (${account.nodeId}) · 切走自动 30s 休眠编码',
+                        '$flag $region · 离开页面自动省电暂停',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Color(0xFF94A3B8),
-                          fontSize: 12,
+                          fontSize: 12.5,
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 16),
                       FilledButton.icon(
                         key: const ValueKey<String>('load_remote_webview_btn'),
                         onPressed: onLoadRemoteWebView,
-                        icon: const Icon(
-                          Icons.play_lesson_rounded,
-                          size: 18,
-                        ),
-                        label: const Text('加载远程实时桌面/云安卓画面'),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                        label: const Text('打开实时画面'),
                         style: FilledButton.styleFrom(
                           backgroundColor: accent,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
+                            horizontal: 20,
+                            vertical: 11,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
                           ),
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF334155)),
-                        ),
-                        child: Text(
-                          liveState.lastActionFeedback.isNotEmpty
-                              ? liveState.lastActionFeedback
-                              : lastEventLog,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Color(0xFFCBD5E1),
-                            fontSize: 11.5,
-                          ),
+                      Text(
+                        liveState.lastActionFeedback.isNotEmpty
+                            ? liveState.lastActionFeedback
+                            : lastEventLog,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 11.5,
                         ),
                       ),
                     ],
@@ -818,7 +883,7 @@ class _InteractiveLiveCanvas extends StatelessWidget {
   }
 }
 
-/// Dedicated Tier 3 Android Virtual Navigation Bar (`Back` / `Home` / `Recents` + `APK 推送`).
+/// Floating glass Chinese Android Virtual Navigation Bar (`返回` / `桌面` / `多任务` + `装应用`).
 class _AndroidVirtualNavBar extends StatelessWidget {
   const _AndroidVirtualNavBar({
     required this.accent,
@@ -838,12 +903,11 @@ class _AndroidVirtualNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       key: const ValueKey<String>('android_virtual_nav_bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        border: Border(
-          top: BorderSide(color: accent.withAlpha(110), width: 1.4),
-        ),
+        color: const Color(0xFF0F172A).withAlpha(225),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: accent.withAlpha(110)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -851,30 +915,34 @@ class _AndroidVirtualNavBar extends StatelessWidget {
           _NavActionButton(
             key: const ValueKey<String>('android_nav_back'),
             icon: Icons.arrow_back_ios_new_rounded,
-            label: 'Back',
+            label: '返回',
             onPressed: onBack,
           ),
           _NavActionButton(
             key: const ValueKey<String>('android_nav_home'),
-            icon: Icons.radio_button_unchecked_rounded,
-            label: 'Home',
+            icon: Icons.circle_outlined,
+            label: '桌面',
             onPressed: onHome,
           ),
           _NavActionButton(
             key: const ValueKey<String>('android_nav_recents'),
             icon: Icons.crop_square_rounded,
-            label: 'Recents',
+            label: '多任务',
             onPressed: onRecents,
           ),
           FilledButton.icon(
             key: const ValueKey<String>('android_nav_apk_push'),
             onPressed: onPushApk,
-            icon: const Icon(Icons.android_rounded, size: 17),
-            label: const Text('APK 推送', style: TextStyle(fontSize: 12)),
+            icon: const Icon(Icons.android_rounded, size: 16),
+            label: const Text('装应用', style: TextStyle(fontSize: 12)),
             style: FilledButton.styleFrom(
               backgroundColor: accent,
-              foregroundColor: Colors.black,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              foregroundColor: Colors.white,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
           ),
         ],
@@ -899,19 +967,19 @@ class _NavActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onPressed,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 18, color: const Color(0xFFE2E8F0)),
+            Icon(icon, size: 17, color: Colors.white),
             const SizedBox(height: 2),
             Text(
               label,
               style: const TextStyle(
                 fontSize: 10.5,
-                color: Color(0xFF94A3B8),
+                color: Color(0xFFCBD5E1),
               ),
             ),
           ],

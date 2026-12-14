@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/mux_ws_client.dart';
@@ -11,10 +12,12 @@ import '../theme/account_palette.dart';
 import '../widgets/account_capsule_bar.dart';
 import 'settings_nodes_screen.dart';
 
-/// Main 3-Tab Isolated Cabin Workspace:
-/// - Top persistent `AccountCapsuleBar` for `<30ms` instant switching.
+/// Main 3-Tab Isolated Workspace styled natively for Android (ColorOS / Material You):
+/// - Compact `54px` header with tappable active-account switcher pill, quick Chat/Live flip,
+///   Light/AMOLED Dark toggle, and Settings trigger.
+/// - Slim `44px` `AccountCapsuleBar` directly underneath for 1-tap switching.
 /// - 1:1 Sticky-Pinning Guardrail Banner when `NODE_OFFLINE_STICKY_PINNED` arrives.
-/// - Tab 1 (`对话`), Tab 2 (`实时画面`), Tab 3 (`文件与节点`).
+/// - Clean `60px` bottom NavigationBar (`聊天` · `远程屏幕` · `文件互传`).
 /// - Automatically emits `stream.pause` on Tab 2 blur, account switch, or app backgrounding.
 class HomeHubScreen extends ConsumerStatefulWidget {
   const HomeHubScreen({
@@ -53,6 +56,32 @@ class _HomeHubScreenState extends ConsumerState<HomeHubScreen>
     }
   }
 
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const SettingsNodesScreen(),
+      ),
+    );
+  }
+
+  Color _connectionDotColor(
+    AccountNodeSummary? active,
+    MuxConnectionState connectionState,
+  ) {
+    if (active != null) {
+      return AccountPalette.healthColor(active.healthState);
+    }
+    switch (connectionState) {
+      case MuxConnectionState.connected:
+        return const Color(0xFF22C55E);
+      case MuxConnectionState.connecting:
+      case MuxConnectionState.reconnecting:
+        return const Color(0xFFF59E0B);
+      case MuxConnectionState.disconnected:
+        return const Color(0xFF94A3B8);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final HubState hub = ref.watch(hubControllerProvider);
@@ -60,44 +89,113 @@ class _HomeHubScreenState extends ConsumerState<HomeHubScreen>
     final Color accent = active != null
         ? AccountPalette.accentFor(active)
         : const Color(0xFF6366F1);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color statusDot = _connectionDotColor(active, hub.connectionState);
+    final bool needsAttention = active?.requiresHumanTakeover ?? false;
 
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 54,
         titleSpacing: 14,
-        title: Row(
-          children: <Widget>[
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: accent,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Flexible(
-              child: Text(
-                'Multi-VPS Mobile Hub',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          _MuxStatusBadge(connectionState: hub.connectionState),
-          IconButton(
-            key: const ValueKey<String>('open_settings_btn'),
-            tooltip: '控制面配对与 1:1 节点绑定',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const SettingsNodesScreen(),
-                ),
+        title: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: const ValueKey<String>('header_account_switcher_pill'),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              showAccountMatrixBottomSheet(
+                context,
+                ref,
+                onOpenSettings: _openSettings,
               );
             },
-            icon: const Icon(Icons.settings_rounded),
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: statusDot,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      active?.alias ?? '选择账号',
+                      style: TextStyle(
+                        color: AccountPalette.primaryText(context),
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (active != null) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Text(
+                      '${AccountPalette.regionFlag(active.region)} ${active.online ? "${active.latencyMs}ms" : "离线"}',
+                      style: TextStyle(
+                        color: AccountPalette.secondaryText(context),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 19,
+                    color: AccountPalette.secondaryText(context),
+                  ),
+                ],
+              ),
+            ),
           ),
+        ),
+        actions: <Widget>[
+          IconButton(
+            key: const ValueKey<String>('quick_live_flip_btn'),
+            tooltip: hub.selectedTabIndex == 1 ? '返回聊天' : '查看远程屏幕',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              final int targetTab = hub.selectedTabIndex == 1 ? 0 : 1;
+              ref.read(hubControllerProvider.notifier).setTabIndex(targetTab);
+            },
+            icon: Badge(
+              isLabelVisible: needsAttention && hub.selectedTabIndex != 1,
+              smallSize: 8,
+              child: Icon(
+                hub.selectedTabIndex == 1
+                    ? Icons.chat_bubble_outline_rounded
+                    : Icons.tv_rounded,
+                size: 21,
+              ),
+            ),
+          ),
+          IconButton(
+            key: const ValueKey<String>('theme_toggle_btn'),
+            tooltip: isDark ? '切换浅色外观' : '切换 AMOLED 深色',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              ref.read(hubControllerProvider.notifier).toggleThemeMode();
+            },
+            icon: Icon(
+              isDark ? Icons.light_mode_rounded : Icons.dark_mode_outlined,
+              size: 21,
+            ),
+          ),
+          IconButton(
+            key: const ValueKey<String>('open_settings_btn'),
+            tooltip: '设置与节点配对',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.tune_rounded, size: 21),
+          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: Column(
@@ -107,6 +205,13 @@ class _HomeHubScreenState extends ConsumerState<HomeHubScreen>
             activeAccountId: active?.accountId,
             onSelectAccount: (String accountId) {
               ref.read(hubControllerProvider.notifier).selectAccount(accountId);
+            },
+            onOpenMatrixSheet: () {
+              showAccountMatrixBottomSheet(
+                context,
+                ref,
+                onOpenSettings: _openSettings,
+              );
             },
           ),
           if (hub.stickyPinningAlert != null)
@@ -135,93 +240,46 @@ class _HomeHubScreenState extends ConsumerState<HomeHubScreen>
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: hub.selectedTabIndex,
-        indicatorColor: accent.withAlpha(65),
-        backgroundColor: const Color(0xFF0F172A),
-        onDestinationSelected: (int index) {
-          ref.read(hubControllerProvider.notifier).setTabIndex(index);
-        },
-        destinations: <NavigationDestination>[
-          const NavigationDestination(
-            key: ValueKey<String>('tab_chat'),
-            icon: Icon(Icons.chat_bubble_outline_rounded),
-            selectedIcon: Icon(Icons.chat_bubble_rounded),
-            label: '对话',
-          ),
-          NavigationDestination(
-            key: const ValueKey<String>('tab_live'),
-            icon: Badge(
-              isLabelVisible: active?.requiresHumanTakeover ?? false,
-              label: const Text('!'),
-              child: const Icon(Icons.screenshot_monitor_outlined),
-            ),
-            selectedIcon: const Icon(Icons.screenshot_monitor_rounded),
-            label: '实时画面',
-          ),
-          const NavigationDestination(
-            key: ValueKey<String>('tab_files'),
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder_rounded),
-            label: '文件与节点',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MuxStatusBadge extends StatelessWidget {
-  const _MuxStatusBadge({required this.connectionState});
-
-  final MuxConnectionState connectionState;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color color;
-    final String label;
-    switch (connectionState) {
-      case MuxConnectionState.connected:
-        color = const Color(0xFF22C55E);
-        label = 'WSS 在线';
-        break;
-      case MuxConnectionState.connecting:
-      case MuxConnectionState.reconnecting:
-        color = const Color(0xFFF59E0B);
-        label = '重连中';
-        break;
-      case MuxConnectionState.disconnected:
-        color = const Color(0xFF64748B);
-        label = '本地缓存';
-        break;
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(right: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(40),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withAlpha(120)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: AccountPalette.subtleBorder(context),
+              width: 0.6,
             ),
           ),
-        ],
+        ),
+        child: NavigationBar(
+          selectedIndex: hub.selectedTabIndex,
+          onDestinationSelected: (int index) {
+            HapticFeedback.selectionClick();
+            ref.read(hubControllerProvider.notifier).setTabIndex(index);
+          },
+          destinations: <NavigationDestination>[
+            const NavigationDestination(
+              key: ValueKey<String>('tab_chat'),
+              icon: Icon(Icons.chat_bubble_outline_rounded),
+              selectedIcon: Icon(Icons.chat_bubble_rounded),
+              label: '聊天',
+            ),
+            NavigationDestination(
+              key: const ValueKey<String>('tab_live'),
+              icon: Badge(
+                isLabelVisible: needsAttention,
+                label: const Text('!'),
+                child: const Icon(Icons.tv_outlined),
+              ),
+              selectedIcon: const Icon(Icons.tv_rounded),
+              label: '远程屏幕',
+            ),
+            const NavigationDestination(
+              key: ValueKey<String>('tab_files'),
+              icon: Icon(Icons.folder_outlined),
+              selectedIcon: Icon(Icons.folder_rounded),
+              label: '文件互传',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -239,17 +297,31 @@ class _StickyPinningGuardrailBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color bg =
+        isDark ? const Color(0xFF431407) : const Color(0xFFFFF7ED);
+    final Color border =
+        isDark ? const Color(0xFF9A3412) : const Color(0xFFFDBA74);
+    final Color titleColor =
+        isDark ? const Color(0xFFFFEDD5) : const Color(0xFF9A3412);
+    final Color bodyColor =
+        isDark ? const Color(0xFFFED7AA) : const Color(0xFFC2410C);
+
     return Container(
       key: const ValueKey<String>('sticky_pinning_banner'),
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      color: const Color(0xFF7C2D12),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border),
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Icon(
-            Icons.gpp_maybe_rounded,
-            color: Color(0xFFFDBA74),
+          Icon(
+            Icons.shield_outlined,
+            color: titleColor,
             size: 20,
           ),
           const SizedBox(width: 10),
@@ -258,19 +330,20 @@ class _StickyPinningGuardrailBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '1:1 物理锁定保护已触发 (${alert.code})',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  '专属线路暂时离线 · 已开启防串号保护',
+                  style: TextStyle(
+                    color: titleColor,
                     fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
+                    fontSize: 13,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '专属节点 ${alert.nodeId} 当前离线，系统严禁漂移至其他 VPS 节点以防账号风控关联。${alert.message}',
-                  style: const TextStyle(
-                    color: Color(0xFFFFEDD5),
+                  '节点 ${alert.nodeId} 不可达，系统不会自动切到其他线路以保护账号安全 (${alert.code})。',
+                  style: TextStyle(
+                    color: bodyColor,
                     fontSize: 11.5,
+                    height: 1.35,
                   ),
                 ),
               ],
@@ -278,7 +351,7 @@ class _StickyPinningGuardrailBanner extends StatelessWidget {
           ),
           IconButton(
             onPressed: onDismiss,
-            icon: const Icon(Icons.close, color: Color(0xFFFDBA74), size: 18),
+            icon: Icon(Icons.close_rounded, color: titleColor, size: 18),
             visualDensity: VisualDensity.compact,
           ),
         ],
@@ -300,21 +373,35 @@ class _TransientNoticeBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      color: accent.withAlpha(42),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: accent.withAlpha(isDark ? 45 : 22),
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
         children: <Widget>[
+          Icon(Icons.info_outline_rounded, size: 16, color: accent),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
+              style: TextStyle(
+                color: AccountPalette.primaryText(context),
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
           IconButton(
             onPressed: onDismiss,
-            icon: const Icon(Icons.close, size: 16, color: Colors.white70),
+            icon: Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: AccountPalette.secondaryText(context),
+            ),
             visualDensity: VisualDensity.compact,
           ),
         ],

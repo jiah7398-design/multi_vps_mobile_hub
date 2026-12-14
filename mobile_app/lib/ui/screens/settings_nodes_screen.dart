@@ -9,11 +9,12 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../models/protocol.dart';
 import '../../state/hub_providers.dart';
+import '../theme/account_palette.dart';
 
-/// Settings & Node Administration screen:
-/// 1. Northbound Control Plane HTTPS/WSS + JWT + Client `.p12` mTLS pairing + 1-paste Pairing JSON.
-/// 2. 1:1 Account <-> VPS Node registration (`POST /v1/accounts` with 409 conflict guardrail).
-/// 3. Compliance Jittered Keep-Alive schedule configuration (zero anti-bot/CAPTCHA bypass).
+/// Clean Native Android Settings & Node Pairing Screen with Progressive Disclosure:
+/// 1. One-tap Clipboard JSON Pairing + Server Connection.
+/// 2. Simple 1:1 Account Registration.
+/// 3. Collapsible Advanced Security (.p12 mTLS) & Keep-Alive Schedule drawer.
 class SettingsNodesScreen extends ConsumerStatefulWidget {
   const SettingsNodesScreen({super.key});
 
@@ -23,6 +24,15 @@ class SettingsNodesScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
+  static const List<String> _presetHexColors = <String>[
+    '#6366F1',
+    '#10B981',
+    '#0EA5E9',
+    '#F59E0B',
+    '#EC4899',
+    '#8B5CF6',
+  ];
+
   late final TextEditingController _urlController;
   late final TextEditingController _jwtController;
   late final TextEditingController _certDnController;
@@ -90,6 +100,7 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
 
   Future<void> _importPairingFromClipboard() async {
     try {
+      HapticFeedback.selectionClick();
       final ClipboardData? clip = await Clipboard.getData(Clipboard.kTextPlain);
       final String raw = (clip?.text ?? '').trim();
       final HubConnectionConfig imported = await ref
@@ -104,7 +115,7 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('已导入配对 JSON 并连接 ${imported.controlPlaneUrl}'),
+          content: Text('已导入配对配置并连接 ${imported.controlPlaneUrl}'),
         ),
       );
     } catch (error) {
@@ -116,12 +127,13 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
   }
 
   Future<void> _copyPairingToClipboard() async {
+    HapticFeedback.selectionClick();
     final String jsonPayload =
         ref.read(hubControllerProvider.notifier).exportPairingJson();
     await Clipboard.setData(ClipboardData(text: jsonPayload));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制当前配对 JSON 到剪贴板')),
+      const SnackBar(content: Text('已复制配对 JSON 到手机剪贴板')),
     );
   }
 
@@ -160,12 +172,13 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('选择 .p12 证书失败: $error')),
+        SnackBar(content: Text('选择证书失败: $error')),
       );
     }
   }
 
   Future<void> _saveConnectionConfig() async {
+    HapticFeedback.selectionClick();
     final int minJitter = int.tryParse(_jitterMinController.text.trim()) ?? 30;
     final int maxJitter = int.tryParse(_jitterMaxController.text.trim()) ?? 90;
     final HubConnectionConfig next = HubConnectionConfig(
@@ -183,17 +196,18 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
     await ref.read(hubControllerProvider.notifier).updateConnectionConfig(next);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('控制面配对与合规保活配置已持久化保存')),
+      const SnackBar(content: Text('配置已保存并重新连接')),
     );
   }
 
   Future<void> _registerAccount() async {
+    HapticFeedback.selectionClick();
     final String accountId = _accountIdController.text.trim();
     final String alias = _aliasController.text.trim();
     final String nodeId = _nodeIdController.text.trim();
     if (accountId.isEmpty || alias.isEmpty || nodeId.isEmpty) {
       setState(() {
-        _registrationError = '请完整填写 account_id、账号别名和专属 node_id';
+        _registrationError = '请填写账号编号、显示名称和专属主机编号';
       });
       return;
     }
@@ -223,7 +237,7 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
       _aliasController.clear();
       _nodeIdController.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已新增 1:1 锁定绑定: $alias ↔ $nodeId')),
+        SnackBar(content: Text('已添加独立账号：$alias')),
       );
     }
   }
@@ -231,51 +245,57 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
   @override
   Widget build(BuildContext context) {
     final HubState hub = ref.watch(hubControllerProvider);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color primaryText = AccountPalette.primaryText(context);
+    final Color secondaryText = AccountPalette.secondaryText(context);
+    final Color accent = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('控制面配对与节点管理'),
+        title: const Text('设置与配对'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: isDark ? '切换浅色外观' : '切换 AMOLED 深色',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              ref.read(hubControllerProvider.notifier).toggleThemeMode();
+            },
+            icon: Icon(
+              isDark ? Icons.light_mode_rounded : Icons.dark_mode_outlined,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
         children: <Widget>[
           _SectionCard(
-            title: '1. 北向控制面 HTTPS/WSS + JWT + mTLS 配对',
-            subtitle: '仅通过单条 443 TLS 通道直连中心网关，绝不占用手机 VPN 槽位。支持复制控制面部署输出的 JSON 一键配对。',
+            title: '快速配对服务器',
+            subtitle: '粘贴部署脚本生成的配对信息，一步连接所有已绑定节点。',
             child: Column(
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: const ValueKey<String>('import_pairing_json_btn'),
-                        onPressed:
-                            hub.isBusy ? null : _importPairingFromClipboard,
-                        icon: const Icon(Icons.content_paste_go_rounded, size: 18),
-                        label: const Text(
-                          '一键从剪贴板导入配对 JSON',
-                          style: TextStyle(fontSize: 12),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey<String>('import_pairing_json_btn'),
+                    onPressed:
+                        hub.isBusy ? null : _importPairingFromClipboard,
+                    icon: const Icon(Icons.content_paste_go_rounded, size: 19),
+                    label: const Text('一键从剪贴板导入配对 JSON'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      key: const ValueKey<String>('export_pairing_json_btn'),
-                      onPressed: _copyPairingToClipboard,
-                      icon: const Icon(Icons.copy_all_rounded, size: 17),
-                      label: const Text(
-                        '复制当前配对 JSON',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _urlController,
                   decoration: const InputDecoration(
-                    labelText: 'Control Plane HTTPS URL',
+                    labelText: '服务器地址',
                     hintText: 'https://hub.example.com',
                   ),
                 ),
@@ -284,152 +304,81 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
                   controller: _jwtController,
                   obscureText: true,
                   decoration: const InputDecoration(
-                    labelText: 'Bearer JWT Token',
-                    hintText: 'eyJhbGciOiJIUzI1NiIs...',
+                    labelText: '访问令牌 (Token)',
+                    hintText: '粘贴自动生成的令牌',
                   ),
                 ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _mtlsEnabled,
-                  onChanged: (bool val) => setState(() => _mtlsEnabled = val),
-                  title: const Text('启用客户端 mTLS 双向证书认证'),
-                  subtitle: const Text('可在应用内直接加载 Caddy 私有 CA 签发的 .p12 客户端证书'),
-                ),
-                if (_mtlsEnabled) ...<Widget>[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _p12PathController,
-                          decoration: InputDecoration(
-                            labelText: '.p12 客户端证书路径',
-                            hintText: '点击右侧按钮导入 client.p12',
-                            suffixIcon: _p12PathController.text.isNotEmpty
-                                ? IconButton(
-                                    tooltip: '清除证书路径',
-                                    onPressed: () {
-                                      setState(() {
-                                        _p12PathController.clear();
-                                      });
-                                    },
-                                    icon: const Icon(Icons.clear, size: 18),
-                                  )
-                                : null,
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: hub.isBusy ? null : _saveConnectionConfig,
+                        icon: const Icon(Icons.link_rounded, size: 18),
+                        label: Text(hub.isBusy ? '正在连接…' : '保存并连接'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        key: const ValueKey<String>('pick_p12_cert_btn'),
-                        onPressed: _pickClientP12Certificate,
-                        icon: const Icon(Icons.badge_outlined, size: 18),
-                        label: const Text('.p12 客户端证书导入'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey<String>('export_pairing_json_btn'),
+                      onPressed: _copyPairingToClipboard,
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('导出'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _p12PasswordController,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: '.p12 证书密码（无密码可留空）',
-                      hintText: '输入导出 .p12 时的保护密码',
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _certDnController,
-                    decoration: const InputDecoration(
-                      labelText: '可选 X-Client-Cert-DN（仅内网反代联调用）',
-                      hintText: 'CN=mobile-owner-01',
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: hub.isBusy ? null : _saveConnectionConfig,
-                    icon: const Icon(Icons.link_rounded),
-                    label: Text(hub.isBusy ? '正在同步…' : '保存配对并重连控制面'),
-                  ),
+                  ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _SectionCard(
-            title: '2. 注册 1:1 专属账号 ↔ VPS 节点',
-            subtitle: '控制面强制 UNIQUE(account_id) 与 UNIQUE(node_id)，严禁多号共用或跨机漂移。',
+            title: '添加独立账号',
+            subtitle: '每个账号固定绑定一台专属主机，独立线路互不串号。',
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                TextField(
-                  controller: _accountIdController,
-                  decoration: const InputDecoration(
-                    labelText: 'Account ID',
-                    hintText: 'acc_muse_us_05',
-                  ),
-                ),
-                const SizedBox(height: 10),
                 TextField(
                   controller: _aliasController,
                   decoration: const InputDecoration(
-                    labelText: '账号别名（展示于胶囊栏与防误发输入框）',
-                    hintText: 'Muse-US-05',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _nodeIdController,
-                  decoration: const InputDecoration(
-                    labelText: '专属 VPS Node ID',
-                    hintText: 'vps-us-05',
+                    labelText: '账号显示名称',
+                    hintText: '例如：Muse-美国主号',
                   ),
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: DropdownButtonFormField<PlatformType>(
-                        value: _selectedPlatform,
-                        decoration: const InputDecoration(labelText: '平台类型'),
-                        items: PlatformType.values.map((PlatformType p) {
-                          return DropdownMenuItem<PlatformType>(
-                            value: p,
-                            child: Text(p.displayLabel),
-                          );
-                        }).toList(),
-                        onChanged: (PlatformType? next) {
-                          if (next != null) {
-                            setState(() => _selectedPlatform = next);
-                          }
-                        },
+                      child: TextField(
+                        controller: _accountIdController,
+                        decoration: const InputDecoration(
+                          labelText: '账号编号',
+                          hintText: 'acc_muse_05',
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: DropdownButtonFormField<TierType>(
-                        value: _selectedTier,
-                        decoration: const InputDecoration(labelText: '运行分层'),
-                        items: TierType.values.map((TierType t) {
-                          return DropdownMenuItem<TierType>(
-                            value: t,
-                            child: Text(t.displayLabel),
-                          );
-                        }).toList(),
-                        onChanged: (TierType? next) {
-                          if (next != null) {
-                            setState(() {
-                              _selectedTier = next;
-                              if (next == TierType.tier3Android) {
-                                _selectedLiveEngine =
-                                    LiveEngineType.redroidWsScrcpy;
-                              }
-                            });
-                          }
-                        },
+                      child: TextField(
+                        controller: _nodeIdController,
+                        decoration: const InputDecoration(
+                          labelText: '专属主机编号',
+                          hintText: 'vps-us-05',
+                        ),
                       ),
                     ),
                   ],
@@ -438,18 +387,33 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: DropdownButtonFormField<LiveEngineType>(
-                        value: _selectedLiveEngine,
-                        decoration: const InputDecoration(labelText: '实时画面引擎'),
-                        items: LiveEngineType.values.map((LiveEngineType e) {
-                          return DropdownMenuItem<LiveEngineType>(
-                            value: e,
-                            child: Text(e.displayLabel),
+                      child: DropdownButtonFormField<PlatformType>(
+                        value: _selectedPlatform,
+                        decoration: const InputDecoration(labelText: '应用类型'),
+                        items: PlatformType.values.map((PlatformType item) {
+                          return DropdownMenuItem<PlatformType>(
+                            value: item,
+                            child: Text(
+                              AccountPalette.platformShortBadge(item),
+                            ),
                           );
                         }).toList(),
-                        onChanged: (LiveEngineType? next) {
+                        onChanged: (PlatformType? next) {
                           if (next != null) {
-                            setState(() => _selectedLiveEngine = next);
+                            setState(() {
+                              _selectedPlatform = next;
+                              if (next == PlatformType.androidApp) {
+                                _selectedTier = TierType.tier3Android;
+                                _selectedLiveEngine =
+                                    LiveEngineType.redroidWsScrcpy;
+                              } else if (next == PlatformType.webApp) {
+                                _selectedTier = TierType.tier2Web;
+                                _selectedLiveEngine = LiveEngineType.selkies;
+                              } else {
+                                _selectedTier = TierType.tier1Rpc;
+                                _selectedLiveEngine = LiveEngineType.selkies;
+                              }
+                            });
                           }
                         },
                       ),
@@ -458,103 +422,242 @@ class _SettingsNodesScreenState extends ConsumerState<SettingsNodesScreen> {
                     Expanded(
                       child: TextField(
                         controller: _regionController,
-                        decoration: const InputDecoration(labelText: '地区 (Region)'),
+                        decoration: const InputDecoration(
+                          labelText: '所在地区',
+                          hintText: 'US-West / JP / SG',
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _accentHexController,
-                  decoration: const InputDecoration(
-                    labelText: '账号专属防误发主题色 (Hex)',
-                    hintText: '#6366F1',
+                const SizedBox(height: 12),
+                Text(
+                  '专属区分主题色',
+                  style: TextStyle(
+                    color: secondaryText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: _presetHexColors.map((String hex) {
+                    final Color swatch =
+                        AccountPalette.tryParseHex(hex) ?? accent;
+                    final bool selected =
+                        _accentHexController.text.trim().toUpperCase() ==
+                            hex.toUpperCase();
+                    return GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _accentHexController.text = hex;
+                        });
+                      },
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: swatch,
+                          shape: BoxShape.circle,
+                          border: selected
+                              ? Border.all(color: primaryText, width: 2.5)
+                              : null,
+                        ),
+                        child: selected
+                            ? const Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    );
+                  }).toList(),
+                ),
                 if (_registrationError != null) ...<Widget>[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Text(
                     _registrationError!,
                     style: const TextStyle(
-                      color: Color(0xFFFCA5A5),
+                      color: Color(0xFFF43F5E),
                       fontSize: 12.5,
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.tonalIcon(
                     onPressed: _registerAccount,
-                    icon: const Icon(Icons.add_link_rounded),
-                    label: const Text('创建 1:1 绑定 (POST /v1/accounts)'),
+                    icon: const Icon(Icons.add_rounded, size: 19),
+                    label: const Text('添加独立账号'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          _SectionCard(
-            title: '3. 合规养号保活抖动计划（Jittered Keep-Alive）',
-            subtitle:
-                '仅在账号属地自然作息窗口内进行低频个人真实会话巡检；遇 401/403/验证立即熔断交由人工接管，零反检测或验证码绕过。',
-            child: Column(
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: _windowStartController,
-                        decoration: const InputDecoration(
-                          labelText: '活跃起始时间 (当地TZ)',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _windowEndController,
-                        decoration: const InputDecoration(
-                          labelText: '活跃结束时间 (当地TZ)',
-                        ),
-                      ),
-                    ),
-                  ],
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Theme(
+              data: Theme.of(context).copyWith(
+                dividerColor: Colors.transparent,
+              ),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: _jitterMinController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '最小随机抖动 (分钟)',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _jitterMaxController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '最大随机抖动 (分钟)',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _saveConnectionConfig,
-                    icon: const Icon(Icons.schedule_rounded),
-                    label: const Text('应用保活作息与抖动参数'),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                title: Text(
+                  '高级安全与自动保活时段',
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
+                subtitle: Text(
+                  '客户端证书 (.p12) 与日常活跃时间段设置',
+                  style: TextStyle(color: secondaryText, fontSize: 12),
+                ),
+                children: <Widget>[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _mtlsEnabled,
+                    onChanged: (bool val) => setState(() => _mtlsEnabled = val),
+                    title: Text(
+                      '双向客户端证书加密',
+                      style: TextStyle(color: primaryText, fontSize: 14),
+                    ),
+                    subtitle: Text(
+                      '导入私有 CA 签发的 .p12 证书增强连接安全',
+                      style: TextStyle(color: secondaryText, fontSize: 12),
+                    ),
+                  ),
+                  if (_mtlsEnabled) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: _p12PathController,
+                            decoration: InputDecoration(
+                              labelText: '.p12 证书路径',
+                              hintText: '点击右侧选择证书文件',
+                              suffixIcon: _p12PathController.text.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: '清除路径',
+                                      onPressed: () {
+                                        setState(() {
+                                          _p12PathController.clear();
+                                        });
+                                      },
+                                      icon: const Icon(Icons.clear, size: 18),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey<String>('pick_p12_cert_btn'),
+                          onPressed: _pickClientP12Certificate,
+                          icon: const Icon(Icons.badge_outlined, size: 18),
+                          label: const Text('导入'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _p12PasswordController,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: '.p12 证书密码（无密码留空）',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _certDnController,
+                      decoration: const InputDecoration(
+                        labelText: '可选证书标识 (X-Client-Cert-DN)',
+                        hintText: 'CN=mobile-owner-01',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _windowStartController,
+                          decoration: const InputDecoration(
+                            labelText: '保活开始时间',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _windowEndController,
+                          decoration: const InputDecoration(
+                            labelText: '保活结束时间',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _jitterMinController,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '最小间隔 (分钟)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _jitterMaxController,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '最大间隔 (分钟)',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _saveConnectionConfig,
+                      icon: const Icon(Icons.schedule_rounded, size: 18),
+                      label: const Text('保存高级设置'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -577,34 +680,30 @@ class _SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: const Color(0xFF111C33),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFF1E293B)),
-      ),
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
               title,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14.5,
+              style: TextStyle(
+                color: AccountPalette.primaryText(context),
+                fontSize: 15.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               subtitle,
-              style: const TextStyle(
-                color: Color(0xFF94A3B8),
+              style: TextStyle(
+                color: AccountPalette.secondaryText(context),
                 fontSize: 12,
                 height: 1.4,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             child,
           ],
         ),

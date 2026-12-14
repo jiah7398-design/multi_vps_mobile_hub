@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,6 +16,7 @@ const Uuid _idGen = Uuid();
 
 const String kSettingConnectionConfig = 'hub_connection_config';
 const String kSettingActiveAccountId = 'active_account_id';
+const String kSettingThemeMode = 'ui_theme_mode';
 
 /// Default seed accounts displayed on first cold boot before pairing a live Control Plane.
 /// Covers Tier 1 (Muse + Gemini), Tier 2 (Universal Web Selkies), and Tier 3 (ReDroid Android).
@@ -272,6 +274,7 @@ class HubState {
     this.stickyPinningAlert,
     this.noticeMessage,
     this.isBusy = false,
+    this.themeMode = ThemeMode.light,
   });
 
   final List<AccountNodeSummary> accounts;
@@ -288,6 +291,7 @@ class HubState {
   final StickyPinningAlert? stickyPinningAlert;
   final String? noticeMessage;
   final bool isBusy;
+  final ThemeMode themeMode;
 
   AccountNodeSummary? get activeAccount {
     if (accounts.isEmpty) {
@@ -346,6 +350,7 @@ class HubState {
     String? noticeMessage,
     bool clearNoticeMessage = false,
     bool? isBusy,
+    ThemeMode? themeMode,
   }) {
     return HubState(
       accounts: accounts ?? this.accounts,
@@ -366,6 +371,7 @@ class HubState {
       noticeMessage:
           clearNoticeMessage ? null : (noticeMessage ?? this.noticeMessage),
       isBusy: isBusy ?? this.isBusy,
+      themeMode: themeMode ?? this.themeMode,
     );
   }
 }
@@ -453,6 +459,11 @@ class HubController extends StateNotifier<HubState> {
 
     final String? savedActiveId =
         await cacheStore.loadSetting(kSettingActiveAccountId);
+    final String? savedThemeRaw =
+        await cacheStore.loadSetting(kSettingThemeMode);
+    final ThemeMode restoredThemeMode = savedThemeRaw == 'dark'
+        ? ThemeMode.dark
+        : (savedThemeRaw == 'system' ? ThemeMode.system : ThemeMode.light);
 
     List<AccountNodeSummary> accounts = await cacheStore.loadAccounts();
     if (accounts.isEmpty) {
@@ -486,6 +497,7 @@ class HubController extends StateNotifier<HubState> {
 
     state = state.copyWith(
       config: restoredConfig,
+      themeMode: restoredThemeMode,
       accounts: accounts,
       activeAccountId: initialActive?.accountId,
       selectedTabIndex: initialActive?.defaultTabIndex ?? 0,
@@ -606,6 +618,21 @@ class HubController extends StateNotifier<HubState> {
       sinceSeq: sinceSeq,
       nodeId: target.nodeId,
     );
+  }
+
+  /// Persists and switches between Porcelain Light and AMOLED Dark themes.
+  Future<void> setThemeMode(ThemeMode mode) async {
+    state = state.copyWith(themeMode: mode);
+    final String wire = mode == ThemeMode.dark
+        ? 'dark'
+        : (mode == ThemeMode.system ? 'system' : 'light');
+    await cacheStore.saveSetting(kSettingThemeMode, wire);
+  }
+
+  Future<void> toggleThemeMode() async {
+    final ThemeMode next =
+        state.themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    await setThemeMode(next);
   }
 
   /// Switches cabin tab (`0`: Chat, `1`: Live Screen, `2`: Files & Node).

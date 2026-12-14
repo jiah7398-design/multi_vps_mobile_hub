@@ -507,9 +507,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Initially on Tier 1 Muse-US-01 (Tab 1 Chat).
+        // Initially on Tier 1 Muse-US-01 (Tab 1 Chat) with thumb-zone switcher.
         expect(
-          find.text('发送至 [Muse-US-01 @ vps-us-01]'),
+          find.text('发消息给 Muse-US-01…'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('thumb_account_switcher_btn')),
           findsOneWidget,
         );
 
@@ -526,7 +530,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.text('发送至 [Gemini-JP-02 @ vps-jp-02]'),
+          find.text('发消息给 Gemini-JP-02…'),
           findsOneWidget,
         );
         final TextField geminiField = tester.widget<TextField>(
@@ -620,15 +624,15 @@ void main() {
         await tester.tap(androidCapsule);
         await tester.pumpAndSettle();
 
-        // Tier 3 Android MUST auto-display Android Virtual Nav Bar (Back / Home / Recents + APK 推送).
+        // Tier 3 Android MUST auto-display Android Virtual Nav Bar (返回 / 桌面 / 多任务 + 装应用).
         expect(
           find.byKey(const ValueKey<String>('android_virtual_nav_bar')),
           findsOneWidget,
         );
-        expect(find.text('Back'), findsOneWidget);
-        expect(find.text('Home'), findsOneWidget);
-        expect(find.text('Recents'), findsOneWidget);
-        expect(find.text('APK 推送'), findsOneWidget);
+        expect(find.text('返回'), findsOneWidget);
+        expect(find.text('桌面'), findsOneWidget);
+        expect(find.text('多任务'), findsOneWidget);
+        expect(find.text('装应用'), findsOneWidget);
 
         // Tap Back and Home buttons -> emits android_nav control payloads.
         await tester.tap(find.byKey(const ValueKey<String>('android_nav_back')));
@@ -802,7 +806,10 @@ void main() {
         expect(exportedMap['jwt_token'], 'eyJhbGciOiJIUzI1NiJ9.test.sig');
         expect(exportedMap['mtls_enabled'], isFalse);
 
-        // Select Tier 3 Android account and verify active_account_id + config survive cold restart.
+        // Select Tier 3 Android account + toggle AMOLED Dark theme and verify cold-restart persistence.
+        expect(ctrl1.state.themeMode, ThemeMode.light);
+        await ctrl1.toggleThemeMode();
+        expect(ctrl1.state.themeMode, ThemeMode.dark);
         await ctrl1.selectAccount('acc_android_us_04');
         ctrl1.dispose();
         await mux1.dispose();
@@ -835,6 +842,7 @@ void main() {
         expect(ctrl2.state.config.mtlsEnabled, isFalse);
         expect(ctrl2.state.activeAccountId, 'acc_android_us_04');
         expect(ctrl2.state.selectedTabIndex, 1);
+        expect(ctrl2.state.themeMode, ThemeMode.dark);
 
         final MtlsTransportBundle fallbackBundle = MtlsClientFactory.create(
           mtlsEnabled: true,
