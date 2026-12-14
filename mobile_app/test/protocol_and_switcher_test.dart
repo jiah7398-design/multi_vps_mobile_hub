@@ -567,17 +567,20 @@ void main() {
         await tester.pumpAndSettle();
 
         // Scroll capsule bar to reveal and tap Tier 2 WebApp-SG-03: auto-selects Tab 2, NO Android nav bar, shows Human Takeover banner.
+        final Finder webCapsule = find.byKey(
+          const ValueKey<String>('capsule_acc_web_sg_03'),
+        );
         await tester.scrollUntilVisible(
-          find.byKey(const ValueKey<String>('capsule_acc_web_sg_03')),
+          webCapsule,
           200,
           scrollable: find.descendant(
             of: find.byKey(const ValueKey<String>('account_capsule_list')),
             matching: find.byType(Scrollable),
           ),
         );
-        await tester.tap(
-          find.byKey(const ValueKey<String>('capsule_acc_web_sg_03')),
-        );
+        await tester.ensureVisible(webCapsule);
+        await tester.pumpAndSettle();
+        await tester.tap(webCapsule);
         await tester.pumpAndSettle();
 
         expect(
@@ -601,17 +604,20 @@ void main() {
         );
 
         // Scroll capsule bar to reveal and tap Tier 3 Android-ARM-04.
+        final Finder androidCapsule = find.byKey(
+          const ValueKey<String>('capsule_acc_android_us_04'),
+        );
         await tester.scrollUntilVisible(
-          find.byKey(const ValueKey<String>('capsule_acc_android_us_04')),
+          androidCapsule,
           200,
           scrollable: find.descendant(
             of: find.byKey(const ValueKey<String>('account_capsule_list')),
             matching: find.byType(Scrollable),
           ),
         );
-        await tester.tap(
-          find.byKey(const ValueKey<String>('capsule_acc_android_us_04')),
-        );
+        await tester.ensureVisible(androidCapsule);
+        await tester.pumpAndSettle();
+        await tester.tap(androidCapsule);
         await tester.pumpAndSettle();
 
         // Tier 3 Android MUST auto-display Android Virtual Nav Bar (Back / Home / Recents + APK 推送).
